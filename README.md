@@ -2,7 +2,7 @@
 
 Android 16 多用户应用虚拟运行引擎。当前里程碑是 **M0 工程骨架**。
 
-首页显示应用版本、平台信息和 Rust core 的 native handshake。`:guest0` 到 `:guest3` 只验证 Manifest 里预声明的进程，不加载第三方 APK。
+首页显示应用版本、平台信息和 Rust core 的 native handshake。从文件安装的普通应用在预声明进程 `:guest0` 到 `:guest3` 里打开。
 
 ## 环境
 

@@ -44,32 +44,6 @@ android {
             useLegacyPackaging = false
         }
     }
-
-    sourceSets.named("main") {
-        assets.srcDir(layout.buildDirectory.dir("generated/guestAssets").get().asFile)
-    }
-}
-
-val guestAssetDir = layout.buildDirectory.dir("generated/guestAssets")
-
-tasks.register<Copy>("copyGuestSdkDemo") {
-    dependsOn(":guest:sdk-demo:assembleDebug")
-    from(rootProject.file("guest/sdk-demo/build/outputs/apk/debug/sdk-demo-debug.apk"))
-    into(guestAssetDir)
-    rename { "guest-sdk-demo.apk" }
-}
-
-tasks.register<Copy>("copyGuestStandardActivity") {
-    dependsOn(":guest:standard-activity:assembleDebug")
-    from(rootProject.file("guest/standard-activity/build/outputs/apk/debug/standard-activity-debug.apk"))
-    into(guestAssetDir)
-    rename { "guest-standard-activity.apk" }
-}
-
-tasks.configureEach {
-    if (name.startsWith("merge") && name.endsWith("Assets")) {
-        dependsOn("copyGuestSdkDemo", "copyGuestStandardActivity")
-    }
 }
 
 dependencies {

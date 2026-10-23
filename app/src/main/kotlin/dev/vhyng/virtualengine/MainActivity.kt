@@ -69,12 +69,6 @@ class MainActivity : AppCompatActivity() {
         binding.guest3Button.setOnClickListener { launchStub(GuestStubActivity3::class.java) }
         binding.createSpaceButton.setOnClickListener { createSpace() }
         binding.deleteSpaceButton.setOnClickListener { deleteLatestSpace() }
-        binding.installDemoButton.setOnClickListener {
-            installIntoLatest { spaceId -> engine.installAsset(spaceId, "guest-sdk-demo.apk") }
-        }
-        binding.installStandardButton.setOnClickListener {
-            installIntoLatest { spaceId -> engine.installAsset(spaceId, "guest-standard-activity.apk") }
-        }
         binding.installFileButton.setOnClickListener {
             openApk.launch(arrayOf("application/vnd.android.package-archive"))
         }

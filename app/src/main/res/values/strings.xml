@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">虚拟运行引擎</string>
-    <string name="screen_subtitle">可以创建空间，安装合作式示例，或记录标准 Activity 无法被系统启动。</string>
+    <string name="screen_subtitle">创建空间后，从文件安装普通应用，再启动最后一次安装。</string>
     <string name="section_spaces">空间</string>
     <string name="action_create_space">创建空间</string>
     <string name="action_delete_space">删除最后创建的空间</string>
@@ -9,8 +9,6 @@
     <string name="spaces_empty">还没有空间。</string>
     <string name="section_apps">虚拟安装</string>
     <string name="apps_pending">尚未读取安装记录。</string>
-    <string name="action_install_demo">安装示例 guest</string>
-    <string name="action_install_standard">安装标准 Activity 样例</string>
     <string name="action_install_file">从文件安装</string>
     <string name="action_launch_app">启动最后安装的应用</string>
     <string name="action_uninstall_app">卸载</string>

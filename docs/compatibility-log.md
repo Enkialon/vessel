@@ -1,5 +1,9 @@
 # 兼容性日志
 
+## 2026-10-23 · 去掉内置测试 APK
+
+`guest/sdk-demo` 和 `guest/standard-activity` 已从工程移除。宿主不再打包这两个 APK。安装验证改为从文件选择普通应用。
+
 ## 2026-10-23 · 安装、合作式入口、标准 Activity
 
 Rust 工作区测试 23 个通过：握手能力含 `virtual-install` 和 `guest-entrypoint`，不含 `dex-loading` 或 `standard-activity`；zip 路径穿越不产生安装记录；两个空间共享一份 catalog；1000 次槽位循环、四槽满后 `CONFLICT`、超时不释放活进程。`verifyHostJni` 额外拒绝了带 `../` 条目的 zip。JVM 测试覆盖空安装列表 `INVALID_ARGUMENT`，以及 Service、广播、Provider、闹钟的 `UNSUPPORTED`。`assembleDebug` 成功，宿主 APK 带上 `assets/guest-sdk-demo.apk` 和 `assets/guest-standard-activity.apk`。示例 APK 只引用 `GuestEntrypoint`，不把宿主运行时打进去。
