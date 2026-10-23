@@ -1,0 +1,17 @@
+[package]
+name = "engine-jni"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "virtual_engine"
+crate-type = ["cdylib"]
+
+[dependencies]
+engine-core = { path = "../engine-core" }
+engine-db = { path = "../engine-db" }
+jni = "0.21"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

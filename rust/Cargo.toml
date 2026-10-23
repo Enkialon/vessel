@@ -5,6 +5,7 @@ members = [
     "crates/engine-storage",
     "crates/engine-process",
     "crates/engine-db",
+    "crates/engine-jni",
 ]
 
 [workspace.package]
