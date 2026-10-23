@@ -20,4 +20,5 @@ include(
     ":android:engine-api",
     ":android:engine-host",
     ":android:engine-runtime",
+    ":guest:sdk-demo",
 )
