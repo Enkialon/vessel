@@ -17,6 +17,7 @@ dependencyResolutionManagement {
 rootProject.name = "virtual-engine"
 
 include(
+    ":app",
     ":android:engine-api",
     ":android:engine-host",
     ":android:engine-runtime",

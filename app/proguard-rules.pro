@@ -1,0 +1,2 @@
+-keep class dev.vhyng.virtualengine.host.NativeEngine { *; }
+-keep class dev.vhyng.virtualengine.host.NativeEngineException { *; }
