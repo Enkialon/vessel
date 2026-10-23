@@ -1,0 +1,4 @@
+# NDK r28+ already defaults to 16 KB pages. Keep the alignment explicit so a
+# different linker invocation cannot silently drop back to 4 KB.
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
