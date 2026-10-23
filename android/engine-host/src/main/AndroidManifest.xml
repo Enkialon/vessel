@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+      M0 进程池。这些组件只证明宿主能启动预声明进程，不加载第三方 APK。
+    -->
+    <application>
+        <service
+            android:name=".session.GuestSessionService"
+            android:exported="false" />
+        <activity
+            android:name=".stub.GuestStubActivity0"
+            android:exported="false"
+            android:process=":guest0" />
+        <activity
+            android:name=".stub.GuestStubActivity1"
+            android:exported="false"
+            android:process=":guest1" />
+        <activity
+            android:name=".stub.GuestStubActivity2"
+            android:exported="false"
+            android:process=":guest2" />
+        <activity
+            android:name=".stub.GuestStubActivity3"
+            android:exported="false"
+            android:process=":guest3" />
+    </application>
+</manifest>

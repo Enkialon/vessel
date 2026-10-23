@@ -18,5 +18,6 @@ rootProject.name = "virtual-engine"
 
 include(
     ":android:engine-api",
+    ":android:engine-host",
     ":android:engine-runtime",
 )
