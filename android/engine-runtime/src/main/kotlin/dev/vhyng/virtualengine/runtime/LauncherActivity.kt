@@ -1,0 +1,41 @@
+package dev.vhyng.virtualengine.runtime
+
+import java.io.File
+import net.dongliu.apk.parser.ApkFile
+
+object LauncherActivity {
+    fun resolve(apk: File, fallback: String?): String {
+        val xml = ApkFile(apk).use { it.manifestXml }
+        return fromManifest(xml) ?: fallback ?: throw IllegalArgumentException("清单里没有可启动的 Activity")
+    }
+
+    fun fromManifest(xml: String): String? {
+        val packageName = Regex("""\bpackage="([^"]+)"""").find(xml)?.groupValues?.get(1)
+        var chosen: String? = null
+        for (block in activityBlocks(xml)) {
+            val raw = Regex("""android:name="([^"]+)"""").find(block)?.groupValues?.get(1) ?: continue
+            val name = qualify(packageName, raw)
+            val launcher = block.contains("android.intent.action.MAIN") &&
+                block.contains("android.intent.category.LAUNCHER")
+            if (launcher) return name
+            if (chosen == null) chosen = name
+        }
+        return chosen
+    }
+
+    private fun activityBlocks(xml: String): List<String> {
+        val blocks = mutableListOf<String>()
+        val pattern = Regex("""<(activity|activity-alias)\b[\s\S]*?</\1>""")
+        pattern.findAll(xml).forEach { blocks += it.value }
+        return blocks
+    }
+
+    private fun qualify(packageName: String?, raw: String): String {
+        if (packageName.isNullOrBlank()) return raw
+        return when {
+            raw.startsWith(".") -> packageName + raw
+            raw.contains('.') -> raw
+            else -> "$packageName.$raw"
+        }
+    }
+}
