@@ -107,8 +107,9 @@ open class GuestStubActivity : Activity() {
                 hosted = GuestActivityBridge.start(this, payload)
                 guestResumed = true
             } catch (error: Throwable) {
+                android.util.Log.e(EngineLog.TAG, "Guest Activity startup failed", error)
                 show(buildString {
-                    appendLine("普通 Activity 没有挂上")
+                    appendLine("客人启动失败")
                     appendLine("${error.javaClass.simpleName}: ${error.message}")
                     error.stackTrace.take(12).forEach { appendLine(it.toString()) }
                 })

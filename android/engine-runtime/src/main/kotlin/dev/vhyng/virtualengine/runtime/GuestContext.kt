@@ -38,8 +38,6 @@ class GuestContext(
 
     override fun getPackageName(): String = guestPackage
 
-    override fun getOpPackageName(): String = guestPackage
-
     override fun getDataDir(): File = dataDir
 
     override fun getFilesDir(): File = filesDir

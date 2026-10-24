@@ -51,8 +51,40 @@ object GuestActivityBridge {
         val themeId = activityInfo.theme.takeIf { it != 0 }
             ?: archive.applicationInfo?.theme
             ?: 0
+        val thread = Class.forName("android.app.ActivityThread")
+            .getDeclaredMethod("currentActivityThread").invoke(null)
+        val info = requireNotNull(archive.applicationInfo).apply {
+            dataDir = payload.dataDir
+            deviceProtectedDataDir = payload.dataDir
+            nativeLibraryDir = nativeLibraryPath(payload)
+            uid = android.os.Process.myUid()
+        }
+        val loaded = startupStage("客人 Context 初始化") {
+            val hostLoaded = host.application.field<Any>("mLoadedApk")
+            val compatibility = hostLoaded.javaClass.getDeclaredMethod("getCompatibilityInfo")
+                .invoke(hostLoaded)
+            val method = thread.javaClass.declaredMethods.single {
+                it.name == "getPackageInfoNoCheck" && it.parameterTypes.size == 2
+            }.apply { isAccessible = true }
+            method.invoke(thread, info, compatibility).also {
+                setField(it, "mResources", resources)
+                setField(it, "mClassLoader", classLoader)
+            }
+        }
+        val appContext = startupStage("客人 Context 初始化") {
+            Class.forName("android.app.ContextImpl").getDeclaredMethod(
+                "createAppContext", thread.javaClass, loaded.javaClass,
+            ).apply { isAccessible = true }.invoke(null, thread, loaded).let {
+                // Local package resources belong to the guest; calls into system services
+                // must retain the real package and attribution of this host UID.
+                setField(it, "mBasePackageName", host.packageName)
+                setField(it, "mOpPackageName", host.opPackageName)
+                setField(it, "mAttributionSource", host.attributionSource)
+                it as Context
+            }
+        }
         val data = GuestContext(
-            base = host,
+            base = appContext,
             guestPackage = payload.packageName,
             archivePath = apk.path,
             dataDir = File(payload.dataDir),
@@ -66,14 +98,25 @@ object GuestActivityBridge {
         val themed: Context = if (themeId != 0) ContextThemeWrapper(data, themeId) else data
         val instrumentation = host.field<Instrumentation>("mInstrumentation")
         val appClass = archive.applicationInfo?.className ?: Application::class.java.name
-        val app = instrumentation.newApplication(classLoader, qualify(payload.packageName, appClass), data)
+        val app = startupStage("Application 构造") {
+            classLoader.loadClass(qualify(payload.packageName, appClass))
+                .asSubclass(Application::class.java).getDeclaredConstructor().newInstance()
+        }
+        // attachBaseContext may query applicationContext or create configuration contexts.
+        // Publish the Application before invoking that callback, as ContextImpl does.
         data.guestApplication = app
-        // Application.getResources() reads LoadedApk, which attach() points at the host.
-        // Give this instance its own LoadedApk so guest string/layout ids resolve.
-        bindGuestPackage(app, resources, classLoader, payload.packageName, apk.path)
-        instrumentation.callApplicationOnCreate(app)
+        setField(loaded, "mApplication", app)
+        setField(app, "mLoadedApk", loaded)
+        startupStage("Application.attachBaseContext") {
+            Application::class.java.getDeclaredMethod("attach", Context::class.java).apply {
+                isAccessible = true
+            }.invoke(app, data)
+        }
+        startupStage("Application.onCreate") { instrumentation.callApplicationOnCreate(app) }
         val guest = classLoader.loadClass(className).getDeclaredConstructor().newInstance() as Activity
-        attach(guest, themed, host, instrumentation, app, className, activityInfo)
+        startupStage("Activity.attach") {
+            attach(guest, themed, host, instrumentation, app, className, activityInfo)
+        }
         // AppCompat applies an override configuration and then asks ContextThemeWrapper
         // for resources. That lookup must stay on the guest table, not the host's.
         pinGuestResources(guest, resources)
@@ -84,14 +127,24 @@ object GuestActivityBridge {
             resetTheme(guest)
             guest.setTheme(themeId)
         }
-        instrumentation.callActivityOnCreate(guest, null)
+        startupStage("Activity.onCreate") { instrumentation.callActivityOnCreate(guest, null) }
         val decor = guest.window.decorView
         if (decor.parent == null) {
             host.setContentView(decor)
         }
-        instrumentation.callActivityOnStart(guest)
-        instrumentation.callActivityOnResume(guest)
+        startupStage("Activity.onStart") { instrumentation.callActivityOnStart(guest) }
+        startupStage("Activity.onResume") { instrumentation.callActivityOnResume(guest) }
         return guest
+    }
+
+    private inline fun <T> startupStage(stage: String, action: () -> T): T = try {
+        action()
+    } catch (error: Exception) {
+        val cause = if (error is java.lang.reflect.InvocationTargetException) {
+            error.targetException
+        } else error
+        throw IllegalStateException(
+            "$stage 失败：${cause.javaClass.simpleName}: ${cause.message}", cause)
     }
 
     private fun attach(
@@ -183,37 +236,6 @@ object GuestActivityBridge {
     private fun nativeLibraryPath(payload: GuestPayload): String? {
         val dir = File(payload.nativeLibDir)
         return if (dir.isDirectory) dir.path else null
-    }
-
-    private fun bindGuestPackage(
-        app: Application,
-        resources: Resources,
-        classLoader: ClassLoader,
-        packageName: String,
-        apkPath: String,
-    ) {
-        val loadedClass = Class.forName("android.app.LoadedApk")
-        val loaded = allocateWithoutConstructor(loadedClass)
-        setField(loaded, "mResources", resources)
-        setField(loaded, "mClassLoader", classLoader)
-        setField(loaded, "mPackageName", packageName)
-        setField(loaded, "mAppDir", apkPath)
-        setField(loaded, "mResDir", apkPath)
-        setField(loaded, "mApplicationInfo", android.content.pm.ApplicationInfo().apply {
-            this.packageName = packageName
-            sourceDir = apkPath
-            publicSourceDir = apkPath
-        })
-        setField(app, "mLoadedApk", loaded)
-    }
-
-    private fun allocateWithoutConstructor(type: Class<*>): Any {
-        val unsafeClass = Class.forName("sun.misc.Unsafe")
-        val field = unsafeClass.getDeclaredField("theUnsafe")
-        field.isAccessible = true
-        val unsafe = field.get(null)
-        return unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, type)
-            ?: throw EngineException(EngineErrorCode.UNSUPPORTED, "无法创建 LoadedApk")
     }
 
     private fun pinGuestResources(start: Context, resources: Resources) {
