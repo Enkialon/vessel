@@ -3,6 +3,7 @@ package dev.vhyng.virtualengine.host.session
 import android.app.Service
 import android.content.Intent
 import android.os.IBinder
+import android.os.Binder
 import dev.vhyng.virtualengine.api.EngineException
 import dev.vhyng.virtualengine.host.GuestProcesses
 import dev.vhyng.virtualengine.host.HostOrchestrator
@@ -14,10 +15,12 @@ class GuestSessionService : Service() {
 
     private val binder = object : IGuestSession.Stub() {
         override fun claim(slotId: Int, generation: Long, client: IBinder?): String {
+            val pid = Binder.getCallingPid()
             if (client != null) {
                 runCatching {
                     client.linkToDeath(
                         {
+                            GuestProcesses.forget(slotId, generation, pid)
                             runCatching { engine.noteGuestDeath(slotId, generation) }
                         },
                         0,
@@ -25,10 +28,15 @@ class GuestSessionService : Service() {
                 }
             }
             return try {
+                if (!GuestProcesses.track(slotId, generation, pid)) {
+                    return "ERR|UNSUPPORTED|无法记录客人进程的 PID 和启动时间"
+                }
                 engine.claimPayload(slotId, generation)
             } catch (error: EngineException) {
+                GuestProcesses.forget(slotId, generation, pid)
                 "ERR|${error.code}|${error.message}"
             } catch (error: NativeEngineException) {
+                GuestProcesses.forget(slotId, generation, pid)
                 val raw = error.message.orEmpty()
                 val parts = raw.split('|', limit = 2)
                 "ERR|${parts[0]}|${parts.getOrElse(1) { raw }}"
