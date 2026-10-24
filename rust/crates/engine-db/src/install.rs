@@ -16,7 +16,8 @@ use super::{
 use crate::map_sql;
 
 const MAX_ENTRIES: usize = 100_000;
-const MAX_UNCOMPRESSED: u64 = 512 * 1024 * 1024;
+// Bound the total expanded archive size while allowing large APKs.
+const MAX_UNCOMPRESSED: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_NATIVE_LIB: u64 = 128 * 1024 * 1024;
 const PLATFORM_SDK: i32 = 36;
 
@@ -713,7 +714,9 @@ fn inspect_zip(path: &Path) -> Result<(), EngineError> {
         let compressed = entry.compressed_size();
         total = total.saturating_add(uncompressed);
         if total > MAX_UNCOMPRESSED || uncompressed > MAX_UNCOMPRESSED {
-            return Err(EngineError::invalid("apk uncompressed size is too large"));
+            return Err(EngineError::invalid(format!(
+                "apk uncompressed size is {total} bytes, limit is {MAX_UNCOMPRESSED}"
+            )));
         }
         if compressed > 0 && uncompressed > compressed.saturating_mul(50) && uncompressed > 8 * 1024 * 1024
         {
