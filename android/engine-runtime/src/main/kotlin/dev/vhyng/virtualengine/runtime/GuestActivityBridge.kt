@@ -51,6 +51,7 @@ object GuestActivityBridge {
             "Landroid/content/ContentResolver;->mPackageName",
             "Landroid/os/Process;->setArgV0",
         )
+        startupStage("客人窗口身份初始化") { GuestWindowIdentity.install(host.packageName) }
         val apk = catalogApk(host, payload.apkPath)
         val resources = resourcesFor(apk, host)
         val classLoader = GuestClassLoader(

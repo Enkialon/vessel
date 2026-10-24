@@ -44,6 +44,7 @@ object GuestRuntime {
         if (instance !is GuestEntrypoint) {
             throw EngineException(EngineErrorCode.UNSUPPORTED, "$entryName 没有实现合作式入口")
         }
+        GuestWindowIdentity.install(context.packageName)
         val guest = GuestContext(
             base = context,
             guestPackage = payload.packageName,
