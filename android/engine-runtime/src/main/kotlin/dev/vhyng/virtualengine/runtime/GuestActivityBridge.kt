@@ -238,9 +238,92 @@ object GuestActivityBridge {
         // Framework perform methods also dispatch the post callbacks used by AndroidX.
         startActivity(guest)
         resume(guest)
+        // After the guest has applied its theme/nav color: host is edge-to-edge (target 36),
+        // so inset only the content bottom by the live navigationBars height (not a constant)
+        // and paint that strip with the guest's navigation bar color — same as a normal install.
+        fitNavigationBar(host, guest, decor)
         android.util.Log.i("VirtualEngine", "event=guest_activity_ready component=$className")
         return guest
     }
+
+    private fun fitNavigationBar(host: Activity, guest: Activity, decor: android.view.View) {
+        if (android.os.Build.VERSION.SDK_INT < 30) return
+        val content = decor.findViewById(android.R.id.content) ?: decor
+        // Resolve after guest onCreate/resume so theme/nav colors are real. Never leave the
+        // inset strip on the default (white) stub chrome — that reads as a broken bottom bar.
+        val navColor = guestNavigationBarColor(guest)
+        content.setOnApplyWindowInsetsListener { view, insets ->
+            val bottom = insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
+            if (view.paddingBottom != bottom) {
+                view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, bottom)
+            }
+            if (bottom > 0) view.setBackgroundColor(navColor)
+            insets
+        }
+        decor.setBackgroundColor(navColor)
+        host.window.navigationBarColor = navColor
+        guest.window.navigationBarColor = navColor
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            host.window.isNavigationBarContrastEnforced = false
+            guest.window.isNavigationBarContrastEnforced = false
+        }
+        clearLightSystemBars(host.window)
+        clearLightSystemBars(guest.window)
+        decor.post {
+            clearLightSystemBars(host.window)
+            clearLightSystemBars(guest.window)
+        }
+        content.requestApplyInsets()
+    }
+
+    private fun clearLightSystemBars(window: android.view.Window) {
+        window.insetsController?.setSystemBarsAppearance(
+            0,
+            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+        )
+        @Suppress("DEPRECATION")
+        val decor = window.decorView
+        @Suppress("DEPRECATION")
+        decor.systemUiVisibility = decor.systemUiVisibility and
+            android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv() and
+            android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+    }
+
+    private fun guestNavigationBarColor(guest: Activity): Int {
+        val fromWindow = guest.window.navigationBarColor
+        if (!isBlankFill(fromWindow)) return fromWindow
+        val background = guest.window.decorView.background
+        if (background is android.graphics.drawable.ColorDrawable && !isBlankFill(background.color)) {
+            return background.color
+        }
+        val content = guest.window.decorView.findViewById<android.view.View>(android.R.id.content)
+        val contentBg = content?.background
+        if (contentBg is android.graphics.drawable.ColorDrawable && !isBlankFill(contentBg.color)) {
+            return contentBg.color
+        }
+        val typed = guest.theme.obtainStyledAttributes(intArrayOf(android.R.attr.windowBackground))
+        try {
+            val themeBg = typed.getDrawable(0)
+            if (themeBg is android.graphics.drawable.ColorDrawable && !isBlankFill(themeBg.color)) {
+                return themeBg.color
+            }
+            val themeColor = typed.getColor(0, 0)
+            if (!isBlankFill(themeColor)) return themeColor
+        } finally {
+            typed.recycle()
+        }
+        // Transparent/unknown: dark fill matches common immersive guests better than stub white.
+        return android.graphics.Color.BLACK
+    }
+
+    private fun isBlankFill(color: Int): Boolean =
+        color == 0 ||
+            color == android.graphics.Color.TRANSPARENT ||
+            color == android.graphics.Color.WHITE ||
+            color == android.graphics.Color.parseColor("#FFFFFF") ||
+            android.graphics.Color.alpha(color) == 0
+
 
     fun resume(guest: Activity) = startupStage("Activity.onResume") {
         Activity::class.java.getDeclaredMethod(
@@ -349,7 +432,7 @@ object GuestActivityBridge {
         if (cookie == 0) {
             throw EngineException(EngineErrorCode.INVALID_ARGUMENT, "无法加载 APK 资源")
         }
-        return Resources(assets, host.resources.displayMetrics, host.resources.configuration)
+        return GuestResources(assets, host.resources.displayMetrics, host.resources.configuration)
     }
 
     private fun frameworkAssetPaths(): List<String> {
