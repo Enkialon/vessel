@@ -2,7 +2,6 @@ package dev.vhyng.virtualengine.host.stub
 
 import android.app.Activity
 import android.app.Application
-import android.app.Instrumentation
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -29,6 +28,8 @@ open class GuestStubActivity : Activity() {
     private var session: IGuestSession? = null
     private var hosted: Activity? = null
     private var guestResumed = false
+    private var guestStarted = false
+    private var retainedHost = false
     private lateinit var body: TextView
 
     private val connection = object : ServiceConnection {
@@ -39,10 +40,12 @@ open class GuestStubActivity : Activity() {
             val raw = try {
                 api.claim(slot, generation, Binder())
             } catch (error: Throwable) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
                 show("claim 失败\n${error.javaClass.simpleName}: ${error.message}")
                 return
             }
             if (raw.startsWith("ERR|")) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
                 show(raw)
                 return
             }
@@ -75,8 +78,13 @@ open class GuestStubActivity : Activity() {
             show("槽位和进程不一致。slot=$slot extra=$requested")
             return
         }
+        GuestActivityBridge.retainHost(this)
+        retainedHost = true
+        // The loading window cannot handle input while guest initialization runs.
+        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
         bound = bindService(Intent(this, GuestSessionService::class.java), connection, Context.BIND_AUTO_CREATE)
         if (!bound) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
             show("无法绑定宿主会话")
         }
     }
@@ -105,7 +113,9 @@ open class GuestStubActivity : Activity() {
         if (entry.isNullOrBlank()) {
             try {
                 hosted = GuestActivityBridge.start(this, payload)
+                guestStarted = true
                 guestResumed = true
+                hosted?.onWindowFocusChanged(hasWindowFocus())
             } catch (error: Throwable) {
                 android.util.Log.e(EngineLog.TAG, "Guest Activity startup failed", error)
                 show(buildString {
@@ -113,6 +123,8 @@ open class GuestStubActivity : Activity() {
                     appendLine("${error.javaClass.simpleName}: ${error.message}")
                     error.stackTrace.take(12).forEach { appendLine(it.toString()) }
                 })
+            } finally {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
             }
             return
         }
@@ -121,42 +133,82 @@ open class GuestStubActivity : Activity() {
             setContentView(ScrollView(this).apply { addView(guestView) })
         } catch (error: Throwable) {
             show("合作式入口没有跑起来\n${error.javaClass.simpleName}: ${error.message}")
+        } finally {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
         }
     }
 
     override fun onPause() {
         if (guestResumed) {
-            hosted?.let { runCatching { instrumentation().callActivityOnPause(it) } }
+            hosted?.let { runCatching { GuestActivityBridge.pause(it) }
+                .onFailure { android.util.Log.e(EngineLog.TAG, "Guest pause failed", it) } }
             guestResumed = false
         }
         super.onPause()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        hosted?.let { guest ->
+            if (!guestStarted) {
+                guestStarted = runCatching { GuestActivityBridge.startActivity(guest) }
+                    .onFailure { android.util.Log.e(EngineLog.TAG, "Guest start failed", it) }.isSuccess
+            }
+        }
+    }
+
+    override fun onStop() {
+        if (guestStarted) {
+            hosted?.let { runCatching { GuestActivityBridge.stop(it) }
+                .onFailure { android.util.Log.e(EngineLog.TAG, "Guest stop failed", it) } }
+            guestStarted = false
+        }
+        super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
         val guest = hosted
         if (guest != null && !guestResumed) {
-            runCatching { instrumentation().callActivityOnResume(guest) }
-            guestResumed = true
+            guestResumed = runCatching { GuestActivityBridge.resume(guest) }
+                .onFailure { android.util.Log.e(EngineLog.TAG, "Guest resume failed", it) }.isSuccess
         }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        hosted?.onWindowFocusChanged(hasFocus)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        hosted?.let { guest ->
+            Activity::class.java.getDeclaredMethod(
+                "onActivityResult", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Intent::class.java,
+            ).apply { isAccessible = true }.invoke(guest, requestCode, resultCode, data)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        hosted?.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     override fun onDestroy() {
         hosted?.let { guest ->
-            val instrumentation = runCatching { instrumentation() }.getOrNull()
-            if (instrumentation != null) {
-                runCatching { instrumentation.callActivityOnPause(guest) }
-                runCatching { instrumentation.callActivityOnStop(guest) }
-                runCatching { instrumentation.callActivityOnDestroy(guest) }
-            }
+            if (guestResumed) runCatching { GuestActivityBridge.pause(guest) }
+            if (guestStarted) runCatching { GuestActivityBridge.stop(guest) }
+            runCatching { GuestActivityBridge.destroy(guest) }
+                .onFailure { android.util.Log.e(EngineLog.TAG, "Guest destroy failed", it) }
             hosted = null
         }
         val slot = slotOf(this)
+        val lastHost = retainedHost && GuestActivityBridge.releaseHost(this)
         if (generation >= 0L && bound) {
             runCatching {
-                if (claimed) {
+                if (claimed && lastHost) {
                     session?.stopping(slot, generation, Process.myPid())
-                } else {
+                } else if (!claimed && lastHost) {
                     session?.abandon(slot, generation)
                 }
             }
@@ -164,22 +216,9 @@ open class GuestStubActivity : Activity() {
             bound = false
         }
         super.onDestroy()
-        if (generation >= 0L) {
+        if (generation >= 0L && lastHost) {
             Process.killProcess(Process.myPid())
         }
-    }
-
-    private fun instrumentation(): Instrumentation {
-        var type: Class<*>? = javaClass
-        while (type != null) {
-            val field = runCatching { type.getDeclaredField("mInstrumentation") }.getOrNull()
-            if (field != null) {
-                field.isAccessible = true
-                return field.get(this) as Instrumentation
-            }
-            type = type.superclass
-        }
-        error("mInstrumentation")
     }
 
     private fun show(message: String) {

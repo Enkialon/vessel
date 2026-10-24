@@ -6,7 +6,9 @@ import android.app.Instrumentation
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.ComponentName
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.res.AssetManager
 import android.content.res.Resources
@@ -24,10 +26,30 @@ import org.lsposed.hiddenapibypass.HiddenApiBypass
  * attaching an undeclared Activity requires.
  */
 object GuestActivityBridge {
+    const val EXTRA_GUEST_INTENT = "dev.vhyng.virtualengine.extra.GUEST_INTENT"
+    private data class Environment(
+        val payload: GuestPayload, val archive: PackageInfo, val resources: Resources,
+        val classLoader: ClassLoader, val context: GuestContext, val app: Application,
+        val instrumentation: Instrumentation,
+    )
+    private var environment: Environment? = null
+    private val hosts = mutableSetOf<Activity>()
+
+    fun retainHost(host: Activity) { hosts += host }
+    fun releaseHost(host: Activity): Boolean { hosts -= host; return hosts.isEmpty() }
+
     fun start(host: Activity, payload: GuestPayload): Activity {
+        environment?.let { active ->
+            check(active.payload.apkPath == payload.apkPath && active.payload.dataDir == payload.dataDir)
+            return launchActivity(host, active, guestIntent(host, active.classLoader)
+                ?: Intent().setClassName(payload.packageName, LauncherActivity.resolve(File(payload.apkPath), payload.activityClass, GuestComponentSettings::enabled)))
+        }
         HiddenApiBypass.addHiddenApiExemptions(
             "Landroid/app/",
             "Landroid/content/res/AssetManager",
+            "Landroid/content/pm/ApplicationInfo;->credentialProtectedDataDir",
+            "Landroid/content/ContentResolver;->mPackageName",
+            "Landroid/os/Process;->setArgV0",
         )
         val apk = catalogApk(host, payload.apkPath)
         val resources = resourcesFor(apk, host)
@@ -39,25 +61,32 @@ object GuestActivityBridge {
         )
         val archive = host.packageManager.getPackageArchiveInfo(
             apk.path,
-            PackageManager.GET_ACTIVITIES or PackageManager.GET_META_DATA,
+            PackageManager.GET_ACTIVITIES or PackageManager.GET_META_DATA or PackageManager.GET_PROVIDERS or
+                PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS or PackageManager.MATCH_DISABLED_COMPONENTS,
         ) ?: throw EngineException(EngineErrorCode.INVALID_ARGUMENT, "无法解析 APK 清单")
         archive.applicationInfo?.apply {
             sourceDir = apk.path
             publicSourceDir = apk.path
         }
-        val className = LauncherActivity.resolve(apk, payload.activityClass)
+        startupStage("客人组件状态初始化") { GuestComponentSettings.install(archive, File(payload.dataDir)) }
+        startupStage("客人内容观察者初始化") {
+            GuestContentObservers.install(archive.providers.orEmpty().flatMap {
+                it.authority.orEmpty().split(';').filter(String::isNotBlank)
+            }.toSet())
+        }
+        val className = LauncherActivity.resolve(apk, payload.activityClass, GuestComponentSettings::enabled)
         val activityInfo = archive.activities?.firstOrNull { it.name == className }
             ?: throw EngineException(EngineErrorCode.UNSUPPORTED, "清单里没有 $className")
-        val themeId = activityInfo.theme.takeIf { it != 0 }
-            ?: archive.applicationInfo?.theme
-            ?: 0
         val thread = Class.forName("android.app.ActivityThread")
             .getDeclaredMethod("currentActivityThread").invoke(null)
         val info = requireNotNull(archive.applicationInfo).apply {
             dataDir = payload.dataDir
+            // ContextImpl uses this path for the default credential-protected context.
+            setField(this, "credentialProtectedDataDir", payload.dataDir)
             deviceProtectedDataDir = payload.dataDir
             nativeLibraryDir = nativeLibraryPath(payload)
             uid = android.os.Process.myUid()
+            flags = flags and android.content.pm.ApplicationInfo.FLAG_INSTALLED.inv()
         }
         val loaded = startupStage("客人 Context 初始化") {
             val hostLoaded = host.application.field<Any>("mLoadedApk")
@@ -80,6 +109,8 @@ object GuestActivityBridge {
                 setField(it, "mBasePackageName", host.packageName)
                 setField(it, "mOpPackageName", host.opPackageName)
                 setField(it, "mAttributionSource", host.attributionSource)
+                val resolver = (it as Context).contentResolver
+                setField(resolver, "mPackageName", host.opPackageName)
                 it as Context
             }
         }
@@ -94,9 +125,23 @@ object GuestActivityBridge {
             prefsDir = File(payload.prefsDir),
             guestResources = resources,
             guestClassLoader = classLoader,
+            externalRoot = GuestExternalStorage.root(host.getExternalFilesDir(null), File(payload.dataDir)),
+            guestPackageManager = GuestPackageMetadata.create(host.packageManager, payload),
         )
-        val themed: Context = if (themeId != 0) ContextThemeWrapper(data, themeId) else data
         val instrumentation = host.field<Instrumentation>("mInstrumentation")
+        data.activityIntentRouter = { route(host, archive, payload, it) }
+        // Application.getProcessName() reads this binding, not the Linux process name.
+        // Expose the manifest process to guest code before its Application is created.
+        // The actual OS process, UID and system-service attribution remain the host's.
+        val binding = thread.field<Any>("mBoundApplication")
+        val processName = activityInfo.processName ?: info.processName ?: payload.packageName
+        setField(binding, "processName", processName)
+        startupStage("客人进程名称初始化") {
+            android.os.Process::class.java.getDeclaredMethod("setArgV0", String::class.java)
+                .apply { isAccessible = true }.invoke(null, processName)
+        }
+        setField(binding, "appInfo", info)
+        setField(binding, "info", loaded)
         val appClass = archive.applicationInfo?.className ?: Application::class.java.name
         val app = startupStage("Application 构造") {
             classLoader.loadClass(qualify(payload.packageName, appClass))
@@ -107,15 +152,79 @@ object GuestActivityBridge {
         data.guestApplication = app
         setField(loaded, "mApplication", app)
         setField(app, "mLoadedApk", loaded)
+        // This process slot belongs to one guest; framework currentApplication lookups
+        // must see the same Application as the guest context, while its UID stays real.
+        setField(thread, "mInitialApplication", app)
         startupStage("Application.attachBaseContext") {
             Application::class.java.getDeclaredMethod("attach", Context::class.java).apply {
                 isAccessible = true
             }.invoke(app, data)
         }
+        startupStage("客人 Provider 初始化") {
+            val install = thread.javaClass.declaredMethods.single {
+                it.name == "installProvider" && it.parameterTypes.size == 6
+            }.apply { isAccessible = true }
+            for (provider in archive.providers.orEmpty().sortedByDescending { it.initOrder }) {
+                if (!GuestComponentSettings.enabled(provider.name, provider.enabled)) continue
+                val providerProcess = provider.processName ?: info.processName ?: payload.packageName
+                if (!provider.multiprocess && providerProcess != Application.getProcessName()) continue
+                provider.applicationInfo = info
+                // installProvider registers the local transport in ActivityThread's cache.
+                // Do not publish it to system_server: the guest is a virtual installation.
+                install.invoke(thread, app, null, provider, false, true, true)
+            }
+        }
         startupStage("Application.onCreate") { instrumentation.callApplicationOnCreate(app) }
-        val guest = classLoader.loadClass(className).getDeclaredConstructor().newInstance() as Activity
+        android.util.Log.i("VirtualEngine", "event=guest_application_created process=${Application.getProcessName()}")
+        val active = Environment(payload, archive, resources, classLoader, data, app, instrumentation)
+        environment = active
+        return launchActivity(host, active, guestIntent(host, classLoader)
+            ?: Intent().setClassName(payload.packageName, className))
+    }
+
+    private fun guestIntent(host: Activity, loader: ClassLoader): Intent? {
+        host.intent.setExtrasClassLoader(loader)
+        return host.intent.getParcelableExtra(EXTRA_GUEST_INTENT, Intent::class.java)?.apply {
+            setExtrasClassLoader(loader)
+        }
+    }
+
+    private fun route(host: Activity, archive: PackageInfo, payload: GuestPayload, intent: Intent): Intent {
+        val component = intent.component ?: return intent
+        if (component.packageName != payload.packageName) return intent
+        val info = archive.activities.orEmpty().firstOrNull { it.name == component.className }
+            ?: throw EngineException(EngineErrorCode.UNSUPPORTED, "客人清单没有声明 Activity ${component.className}")
+        check(GuestComponentSettings.enabled(info.name, info.enabled)) { "客人 Activity 已禁用：${info.name}" }
+        val currentProcess = Application.getProcessName()
+        if (info.processName != null && info.processName != currentProcess) {
+            throw EngineException(EngineErrorCode.UNSUPPORTED, "跨客人进程的 Activity 跳转尚未实现")
+        }
+        return Intent(intent).apply {
+            this.component = ComponentName(host.packageName, host.javaClass.name)
+            setPackage(host.packageName)
+            putExtra(EXTRA_GUEST_INTENT, Intent(intent))
+            putExtra("dev.vhyng.virtualengine.extra.SLOT", payload.slotId)
+            putExtra("dev.vhyng.virtualengine.extra.GENERATION",
+                host.intent.getLongExtra("dev.vhyng.virtualengine.extra.GENERATION", -1L))
+        }
+    }
+
+    private fun launchActivity(host: Activity, active: Environment, intent: Intent): Activity {
+        val requested = requireNotNull(intent.component).className
+        val declared = active.archive.activities.orEmpty().firstOrNull { it.name == requested }
+            ?: throw EngineException(EngineErrorCode.UNSUPPORTED, "客人清单没有声明 Activity $requested")
+        check(GuestComponentSettings.enabled(declared.name, declared.enabled)) { "客人 Activity 已禁用：${declared.name}" }
+        val className = declared.targetActivity ?: requested
+        val activityInfo = active.archive.activities.orEmpty().firstOrNull { it.name == className } ?: declared
+        val themeId = activityInfo.theme.takeIf { it != 0 } ?: active.archive.applicationInfo?.theme ?: 0
+        val themed: Context = if (themeId != 0) ContextThemeWrapper(active.context, themeId) else active.context
+        val resources = active.resources
+        val instrumentation = GuestInstrumentation(active.instrumentation, host) {
+            route(host, active.archive, active.payload, it)
+        }
+        val guest = active.classLoader.loadClass(className).getDeclaredConstructor().newInstance() as Activity
         startupStage("Activity.attach") {
-            attach(guest, themed, host, instrumentation, app, className, activityInfo)
+            attach(guest, themed, host, instrumentation, active.app, className, activityInfo, intent)
         }
         // AppCompat applies an override configuration and then asks ContextThemeWrapper
         // for resources. That lookup must stay on the guest table, not the host's.
@@ -132,9 +241,42 @@ object GuestActivityBridge {
         if (decor.parent == null) {
             host.setContentView(decor)
         }
-        startupStage("Activity.onStart") { instrumentation.callActivityOnStart(guest) }
-        startupStage("Activity.onResume") { instrumentation.callActivityOnResume(guest) }
+        // Framework perform methods also dispatch the post callbacks used by AndroidX.
+        startActivity(guest)
+        resume(guest)
+        android.util.Log.i("VirtualEngine", "event=guest_activity_ready component=$className")
         return guest
+    }
+
+    fun resume(guest: Activity) = startupStage("Activity.onResume") {
+        Activity::class.java.getDeclaredMethod(
+            "performResume", Boolean::class.javaPrimitiveType, String::class.java,
+        ).apply { isAccessible = true }.invoke(guest, false, "guest-resume")
+        Unit
+    }
+
+    fun startActivity(guest: Activity) = startupStage("Activity.onStart") {
+        Activity::class.java.getDeclaredMethod("performStart", String::class.java)
+            .apply { isAccessible = true }.invoke(guest, "guest-start")
+        Unit
+    }
+
+    fun pause(guest: Activity) = startupStage("Activity.onPause") {
+        Activity::class.java.getDeclaredMethod("performPause")
+            .apply { isAccessible = true }.invoke(guest)
+        Unit
+    }
+
+    fun stop(guest: Activity) = startupStage("Activity.onStop") {
+        Activity::class.java.getDeclaredMethod("performStop", Boolean::class.javaPrimitiveType, String::class.java)
+            .apply { isAccessible = true }.invoke(guest, false, "guest-stop")
+        Unit
+    }
+
+    fun destroy(guest: Activity) = startupStage("Activity.onDestroy") {
+        Activity::class.java.getDeclaredMethod("performDestroy")
+            .apply { isAccessible = true }.invoke(guest)
+        Unit
     }
 
     private inline fun <T> startupStage(stage: String, action: () -> T): T = try {
@@ -155,6 +297,7 @@ object GuestActivityBridge {
         app: Application,
         className: String,
         info: ActivityInfo,
+        intent: Intent,
     ) {
         val thread = Class.forName("android.app.ActivityThread")
             .getDeclaredMethod("currentActivityThread")
@@ -162,8 +305,6 @@ object GuestActivityBridge {
         val token = host.field<Any>("mToken")
         val assist = host.optionalField("mAssistToken")
         val shareable = host.optionalField("mShareableActivityToken")
-        val packageName = info.packageName?.takeIf { it.isNotBlank() } ?: context.packageName
-        val intent = Intent().setClassName(packageName, className)
         val attach = Activity::class.java.declaredMethods
             .filter { it.name == "attach" }
             .maxByOrNull { it.parameterTypes.size }

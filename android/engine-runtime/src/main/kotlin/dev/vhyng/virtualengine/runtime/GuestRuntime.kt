@@ -54,6 +54,7 @@ object GuestRuntime {
             databasesDir = File(payload.databasesDir),
             prefsDir = File(payload.prefsDir),
             guestResources = context.resources,
+            externalRoot = GuestExternalStorage.root(context.getExternalFilesDir(null), File(payload.dataDir)),
         )
         return instance.createView(guest)
     }
