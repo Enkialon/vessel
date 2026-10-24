@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:name="dev.vhyng.virtualengine.fixtures.FixtureApplication">
+        <provider android:name="dev.vhyng.virtualengine.fixtures.FixtureProvider"
+            android:authorities="org.example.guest.fixture.store" android:exported="false" />
+        <activity android:name="dev.vhyng.virtualengine.fixtures.FixtureParent" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name="dev.vhyng.virtualengine.fixtures.FixtureChild" android:exported="false" />
+    </application>
+</manifest>

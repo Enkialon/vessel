@@ -4,17 +4,19 @@ import java.io.File
 import net.dongliu.apk.parser.ApkFile
 
 object LauncherActivity {
-    fun resolve(apk: File, fallback: String?): String {
+    fun resolve(apk: File, fallback: String?, enabled: ((String, Boolean) -> Boolean)? = null): String {
         val xml = ApkFile(apk).use { it.manifestXml }
-        return fromManifest(xml) ?: fallback ?: throw IllegalArgumentException("清单里没有可启动的 Activity")
+        return fromManifest(xml, enabled) ?: fallback ?: throw IllegalArgumentException("清单里没有可启动的 Activity")
     }
 
-    fun fromManifest(xml: String): String? {
+    fun fromManifest(xml: String, enabled: ((String, Boolean) -> Boolean)? = null): String? {
         val packageName = Regex("""\bpackage="([^"]+)"""").find(xml)?.groupValues?.get(1)
         var chosen: String? = null
         for (block in activityBlocks(xml)) {
             val header = block.substringBefore('>')
-            if (Regex("""android:enabled="false"""").containsMatchIn(header)) continue
+            val manifestEnabled = !Regex("""android:enabled="false"""").containsMatchIn(header)
+            val declared = Regex("""android:name="([^"]+)"""").find(header)?.groupValues?.get(1) ?: continue
+            if (!(enabled?.invoke(qualify(packageName, declared), manifestEnabled) ?: manifestEnabled)) continue
             val attribute = if (header.startsWith("<activity-alias")) "targetActivity" else "name"
             val raw = Regex("""android:$attribute="([^"]+)"""").find(header)?.groupValues?.get(1) ?: continue
             val name = qualify(packageName, raw)

@@ -5,6 +5,25 @@ import org.junit.Test
 
 class LauncherActivityTest {
     @Test
+    fun virtualEnabledStateCanEnableAManifestDisabledAlias() {
+        val xml = """
+            <manifest package="org.example.guest"><application>
+              <activity android:name=".Setup" />
+              <activity android:name=".Main" />
+              <activity-alias android:name=".Icon" android:enabled="false" android:targetActivity=".Main">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity-alias>
+            </application></manifest>
+        """.trimIndent()
+        assertEquals("org.example.guest.Main", LauncherActivity.fromManifest(xml) { name, enabled ->
+            enabled || name == "org.example.guest.Icon"
+        })
+    }
+
+    @Test
     fun enabledLauncherAliasLoadsItsTargetInsteadOfTheAliasClass() {
         val xml = """
             <manifest package="org.example.guest"><application>

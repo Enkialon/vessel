@@ -1,0 +1,117 @@
+package dev.vhyng.virtualengine.runtime
+
+import android.content.ComponentName
+import android.content.pm.*
+import android.os.Process
+import dev.vhyng.virtualengine.api.EngineErrorCode
+import dev.vhyng.virtualengine.api.EngineException
+
+/** Context-scoped archive queries; installation provenance and permission checks stay real. */
+internal object GuestPackageMetadata {
+    fun create(source: PackageManager, payload: GuestPayload): PackageManager = Manager(source, payload)
+
+    private class Manager(private val source: PackageManager, private val payload: GuestPayload) : DelegatingPackageManager(source) {
+        private fun archive(flags: Long): PackageInfo {
+            val info = source.getPackageArchiveInfo(payload.apkPath,
+                PackageManager.PackageInfoFlags.of(flags or PackageManager.MATCH_DISABLED_COMPONENTS.toLong()))
+                ?: throw PackageManager.NameNotFoundException(payload.packageName)
+            info.applicationInfo?.apply {
+                sourceDir = payload.apkPath
+                publicSourceDir = payload.apkPath
+                dataDir = payload.dataDir
+                deviceProtectedDataDir = payload.dataDir
+                nativeLibraryDir = payload.nativeLibDir
+                uid = Process.myUid()
+                enabled = GuestComponentSettings.enabled("application", enabled)
+                this.flags = this.flags and ApplicationInfo.FLAG_INSTALLED.inv()
+            }
+            for (component in info.activities.orEmpty().toList() + info.receivers.orEmpty() +
+                info.services.orEmpty() + info.providers.orEmpty()) {
+                component.applicationInfo = info.applicationInfo
+                component.enabled = GuestComponentSettings.enabled(component.name, component.enabled)
+            }
+            if (flags and PackageManager.MATCH_DISABLED_COMPONENTS.toLong() == 0L) {
+                info.activities = info.activities?.filter { it.enabled }?.toTypedArray()
+                info.receivers = info.receivers?.filter { it.enabled }?.toTypedArray()
+                info.services = info.services?.filter { it.enabled }?.toTypedArray()
+                info.providers = info.providers?.filter { it.enabled }?.toTypedArray()
+            }
+            return info
+        }
+
+        private fun unsigned(flags: Int): Long = flags.toLong() and 0xffffffffL
+
+        override fun getComponentEnabledSetting(name: ComponentName): Int =
+            if (name.packageName == payload.packageName) GuestComponentSettings.get(name) else source.getComponentEnabledSetting(name)
+
+        override fun setComponentEnabledSetting(name: ComponentName, state: Int, flags: Int) {
+            if (name.packageName == payload.packageName) GuestComponentSettings.set(mapOf(name to state))
+            else source.setComponentEnabledSetting(name, state, flags)
+        }
+
+        override fun getApplicationEnabledSetting(name: String): Int =
+            if (name == payload.packageName) GuestComponentSettings.getApplication() else source.getApplicationEnabledSetting(name)
+
+        override fun setApplicationEnabledSetting(name: String, state: Int, flags: Int) {
+            if (name == payload.packageName) GuestComponentSettings.setApplication(state)
+            else source.setApplicationEnabledSetting(name, state, flags)
+        }
+
+        override fun setComponentEnabledSettings(settings: List<PackageManager.ComponentEnabledSetting>) {
+            val local = settings.filter { it.componentName?.packageName == payload.packageName }
+            if (local.isEmpty()) { source.setComponentEnabledSettings(settings); return }
+            if (local.size != settings.size) throw EngineException(
+                EngineErrorCode.UNSUPPORTED, "不支持跨系统与客人组件的原子状态修改",
+            )
+            GuestComponentSettings.set(local.associate { requireNotNull(it.componentName) to it.enabledState })
+        }
+
+        override fun getPackageInfo(name: String, flags: Int): PackageInfo = getPackageInfo(name, PackageManager.PackageInfoFlags.of(unsigned(flags)))
+        override fun getPackageInfo(name: String, flags: PackageManager.PackageInfoFlags): PackageInfo =
+            if (name == payload.packageName) archive(flags.value) else source.getPackageInfo(name, flags)
+        override fun getPackageInfo(version: VersionedPackage, flags: Int): PackageInfo = getPackageInfo(version, PackageManager.PackageInfoFlags.of(unsigned(flags)))
+        override fun getPackageInfo(version: VersionedPackage, flags: PackageManager.PackageInfoFlags): PackageInfo {
+            if (version.packageName != payload.packageName) return source.getPackageInfo(version, flags)
+            val info = archive(flags.value)
+            if (version.longVersionCode != -1L && version.longVersionCode != info.longVersionCode)
+                throw PackageManager.NameNotFoundException(version.packageName)
+            return info
+        }
+
+        override fun getApplicationInfo(name: String, flags: Int): ApplicationInfo = getApplicationInfo(name, PackageManager.ApplicationInfoFlags.of(unsigned(flags)))
+        override fun getApplicationInfo(name: String, flags: PackageManager.ApplicationInfoFlags): ApplicationInfo =
+            if (name == payload.packageName) requireNotNull(archive(flags.value).applicationInfo) else source.getApplicationInfo(name, flags)
+
+        override fun getActivityInfo(name: ComponentName, flags: Int): ActivityInfo = getActivityInfo(name, PackageManager.ComponentInfoFlags.of(unsigned(flags)))
+        override fun getActivityInfo(name: ComponentName, flags: PackageManager.ComponentInfoFlags): ActivityInfo =
+            if (name.packageName != payload.packageName) source.getActivityInfo(name, flags) else
+                archive(flags.value or PackageManager.GET_ACTIVITIES.toLong()).activities.orEmpty().firstOrNull { it.name == name.className }
+                    ?: throw PackageManager.NameNotFoundException(name.flattenToString())
+
+        override fun getReceiverInfo(name: ComponentName, flags: Int): ActivityInfo = getReceiverInfo(name, PackageManager.ComponentInfoFlags.of(unsigned(flags)))
+        override fun getReceiverInfo(name: ComponentName, flags: PackageManager.ComponentInfoFlags): ActivityInfo =
+            if (name.packageName != payload.packageName) source.getReceiverInfo(name, flags) else
+                archive(flags.value or PackageManager.GET_RECEIVERS.toLong()).receivers.orEmpty().firstOrNull { it.name == name.className }
+                    ?: throw PackageManager.NameNotFoundException(name.flattenToString())
+
+        override fun getServiceInfo(name: ComponentName, flags: Int): ServiceInfo = getServiceInfo(name, PackageManager.ComponentInfoFlags.of(unsigned(flags)))
+        override fun getServiceInfo(name: ComponentName, flags: PackageManager.ComponentInfoFlags): ServiceInfo =
+            if (name.packageName != payload.packageName) source.getServiceInfo(name, flags) else
+                archive(flags.value or PackageManager.GET_SERVICES.toLong()).services.orEmpty().firstOrNull { it.name == name.className }
+                    ?: throw PackageManager.NameNotFoundException(name.flattenToString())
+
+        override fun getProviderInfo(name: ComponentName, flags: Int): ProviderInfo = getProviderInfo(name, PackageManager.ComponentInfoFlags.of(unsigned(flags)))
+        override fun getProviderInfo(name: ComponentName, flags: PackageManager.ComponentInfoFlags): ProviderInfo =
+            if (name.packageName != payload.packageName) source.getProviderInfo(name, flags) else
+                archive(flags.value or PackageManager.GET_PROVIDERS.toLong()).providers.orEmpty().firstOrNull { it.name == name.className }
+                    ?: throw PackageManager.NameNotFoundException(name.flattenToString())
+
+        override fun resolveContentProvider(authority: String, flags: Int): ProviderInfo? = resolveContentProvider(authority, PackageManager.ComponentInfoFlags.of(unsigned(flags)))
+        override fun resolveContentProvider(authority: String, flags: PackageManager.ComponentInfoFlags): ProviderInfo? {
+            val own = archive(flags.value or PackageManager.GET_PROVIDERS.toLong() or PackageManager.MATCH_DISABLED_COMPONENTS.toLong())
+                .providers.orEmpty().firstOrNull { authority in it.authority.orEmpty().split(';') }
+            if (own != null) return own.takeIf { it.enabled || flags.value and PackageManager.MATCH_DISABLED_COMPONENTS.toLong() != 0L }
+            return source.resolveContentProvider(authority, flags)
+        }
+    }
+}
