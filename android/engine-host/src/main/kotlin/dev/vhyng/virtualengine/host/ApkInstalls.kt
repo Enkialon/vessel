@@ -17,7 +17,7 @@ import java.io.File
 import java.security.MessageDigest
 import org.json.JSONObject
 
-internal class AndroidApkSource(private val context: Context) {
+internal class AndroidApkSource(internal val context: Context) {
     fun open(uri: Uri) = context.contentResolver.openInputStream(uri)
         ?: throw EngineException(EngineErrorCode.INVALID_ARGUMENT, "无法读取选择的 APK")
 
@@ -89,7 +89,13 @@ internal object ApkInstalls {
             metadata.putNullable("entryClass", baseInfo.applicationInfo?.metaData?.getString(ENTRY_META))
             metadata.putNullable("activityClass", launcher ?: declared)
             val json = native.commitInstall(spaceId, ticket, baseInfo.packageName, metadata.toString())
-            return EngineJson.decodeInstall(json)
+            val result = EngineJson.decodeInstall(json)
+            val published = File(
+                source.context.filesDir,
+                "virtual-engine/catalog/${result.revisionId}/base.apk",
+            )
+            DexPreparer.prepare(published)
+            return result
         } catch (error: Throwable) {
             runCatching { native.abortStaging(ticket) }
             throw error

@@ -106,6 +106,11 @@ class HostOrchestrator internal constructor(
     override suspend fun listInstalled(spaceId: Long): List<InstalledApp> =
         nativeCall("list_installed") { EngineJson.decodeInstalled(native.listInstalledJson(spaceId)) }
 
+    fun prepareInstalledCode() {
+        val context = apks?.context ?: return
+        DexPreparer.prepareInstalled(context)
+    }
+
     override suspend fun prepareLaunch(handle: AppHandle): LaunchDescriptor =
         nativeCall("prepare_launch") {
             releaseAbsentGuests()

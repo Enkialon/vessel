@@ -12,7 +12,6 @@ import android.content.pm.PackageInfo
 import android.content.res.AssetManager
 import android.content.res.Resources
 import android.view.ContextThemeWrapper
-import dalvik.system.BaseDexClassLoader
 import dev.vhyng.virtualengine.api.EngineErrorCode
 import dev.vhyng.virtualengine.api.EngineException
 import java.io.File
@@ -54,12 +53,7 @@ object GuestActivityBridge {
         startupStage("客人窗口身份初始化") { GuestWindowIdentity.install(host.packageName) }
         val apk = catalogApk(host, payload.apkPath)
         val resources = resourcesFor(apk, host)
-        val classLoader = GuestClassLoader(
-            apk.path,
-            File(host.codeCacheDir, "guest-${payload.slotId}").apply { mkdirs() },
-            nativeLibraryPath(payload),
-            host.classLoader,
-        )
+        val classLoader = GuestDex.open(apk, nativeLibraryPath(payload))
         val archive = ArchiveComponents.load(apk, host.packageManager)
         archive.applicationInfo?.apply {
             sourceDir = apk.path
@@ -440,31 +434,4 @@ object GuestActivityBridge {
         found.isAccessible = true
         return found.get(this) as T
     }
-}
-
-private class GuestClassLoader(
-    dexPath: String,
-    optimizedDirectory: File,
-    librarySearchPath: String?,
-    parent: ClassLoader,
-) : BaseDexClassLoader(dexPath, optimizedDirectory, librarySearchPath, parent) {
-    override fun loadClass(name: String, resolve: Boolean): Class<*> {
-        if (isFramework(name)) return super.loadClass(name, resolve)
-        findLoadedClass(name)?.let { return it }
-        return try {
-            findClass(name)
-        } catch (_: ClassNotFoundException) {
-            super.loadClass(name, resolve)
-        }
-    }
-
-    private fun isFramework(name: String): Boolean =
-        name.startsWith("java.") ||
-            name.startsWith("javax.") ||
-            name.startsWith("android.") ||
-            name.startsWith("dalvik.") ||
-            name.startsWith("libcore.") ||
-            name.startsWith("sun.") ||
-            name.startsWith("jdk.") ||
-            name.startsWith("com.android.internal.")
 }

@@ -25,7 +25,9 @@ import dev.vhyng.virtualengine.host.stub.GuestStubActivity2
 import dev.vhyng.virtualengine.host.stub.GuestStubActivity3
 import dev.vhyng.virtualengine.runtime.GuestLoadGate
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
@@ -77,6 +79,9 @@ class MainActivity : AppCompatActivity() {
         refreshHandshake()
         refreshSpaces()
         refreshApps()
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { engine.prepareInstalledCode() }
+        }
     }
 
     private fun createSpace() {

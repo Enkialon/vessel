@@ -5,7 +5,6 @@ import android.content.res.loader.ResourcesLoader
 import android.content.res.loader.ResourcesProvider
 import android.os.ParcelFileDescriptor
 import android.view.View
-import dalvik.system.DexClassLoader
 import dev.vhyng.virtualengine.api.EngineErrorCode
 import dev.vhyng.virtualengine.api.EngineException
 import java.io.File
@@ -27,13 +26,7 @@ object GuestRuntime {
         loader.addProvider(provider)
         context.resources.addLoaders(loader)
         val nativeDir = File(payload.nativeLibDir).apply { mkdirs() }
-        val codeCache = File(context.codeCacheDir, "guest-${payload.slotId}").apply { mkdirs() }
-        val classes = DexClassLoader(
-            canonical.path,
-            codeCache.path,
-            nativeDir.path,
-            GuestEntrypoint::class.java.classLoader,
-        )
+        val classes = GuestDex.open(canonical, nativeDir.path)
         val entryName = payload.entryClass
             ?: throw EngineException(EngineErrorCode.UNSUPPORTED, "这个 APK 没有合作式入口")
         val instance = try {
