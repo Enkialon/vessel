@@ -27,4 +27,9 @@
     <string name="handshake_pending">正在握手…</string>
     <string name="stub_pending">尚未启动 stub 进程。</string>
     <string name="probe_pending">尚未执行探针。</string>
+    <string name="space_home_title">应用</string>
+    <string name="space_apps_empty">这个空间还没有应用。</string>
+    <string name="space_apps_pending">正在读取应用…</string>
+    <string name="space_app_icon">应用图标</string>
+    <string name="action_open_engine">引擎页面</string>
 </resources>

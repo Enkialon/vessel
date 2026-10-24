@@ -58,6 +58,7 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.root.padForSystemBars()
         engine = HostOrchestrator(applicationContext)
         binding.versionText.text = "应用版本 ${BuildConfig.VERSION_NAME}"
         binding.platformText.text = platformSummary()
@@ -162,13 +163,16 @@ class MainActivity : AppCompatActivity() {
         if (packageName == null) {
             return "这个空间里还没有 APK。"
         }
+        val app = installed.lastOrNull { it.packageName == packageName }
         val descriptor = engine.prepareLaunch(AppHandle(spaceId, packageName))
         val activity = stubClass(descriptor.slotId)
         return try {
             stubLauncher.launch(
                 Intent(this, activity)
                     .putExtra(GuestStubActivity.EXTRA_SLOT, descriptor.slotId)
-                    .putExtra(GuestStubActivity.EXTRA_GENERATION, descriptor.generation),
+                    .putExtra(GuestStubActivity.EXTRA_GENERATION, descriptor.generation)
+                    .putExtra(GuestStubActivity.EXTRA_ICON, app?.iconPath)
+                    .putExtra(GuestStubActivity.EXTRA_LABEL, app?.label ?: packageName),
             )
             "已交给 slot=${descriptor.slotId}\n$packageName"
         } catch (error: Throwable) {

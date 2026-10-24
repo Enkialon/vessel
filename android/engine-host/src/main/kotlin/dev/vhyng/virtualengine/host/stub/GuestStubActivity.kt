@@ -9,10 +9,17 @@ import android.content.ServiceConnection
 import android.os.Binder
 import android.os.Bundle
 import android.os.IBinder
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.os.Process
+import android.view.Gravity
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.io.File
 import dev.vhyng.virtualengine.host.EngineLog
 import dev.vhyng.virtualengine.host.IGuestSession
 import dev.vhyng.virtualengine.host.session.GuestSessionService
@@ -66,7 +73,6 @@ open class GuestStubActivity : Activity() {
             setPadding(48, 48, 48, 48)
             textSize = 16f
         }
-        setContentView(ScrollView(this).apply { addView(body) })
         val slot = slotOf(this)
         generation = intent.getLongExtra(EXTRA_GENERATION, -1L)
         if (generation < 0L) {
@@ -78,6 +84,7 @@ open class GuestStubActivity : Activity() {
             show("槽位和进程不一致。slot=$slot extra=$requested")
             return
         }
+        showLaunchSplash()
         GuestActivityBridge.retainHost(this)
         retainedHost = true
         // The loading window cannot handle input while guest initialization runs.
@@ -221,6 +228,77 @@ open class GuestStubActivity : Activity() {
         }
     }
 
+    private fun showLaunchSplash() {
+        val label = intent.getStringExtra(EXTRA_LABEL).orEmpty()
+        val bitmap = launchIcon()
+        if (bitmap == null && label.isEmpty()) return
+        val size = (96 * resources.displayMetrics.density).toInt()
+        val gap = (16 * resources.displayMetrics.density).toInt()
+        val icon = ImageView(this).apply {
+            if (bitmap != null) setImageBitmap(bitmap)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = label.ifEmpty { "启动中" }
+        }
+        val name = TextView(this).apply {
+            text = label
+            setTextColor(Color.BLACK)
+            textSize = 18f
+        }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(icon, LinearLayout.LayoutParams(size, size))
+            if (label.isNotEmpty()) {
+                addView(name, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = gap })
+            }
+        }
+        setContentView(FrameLayout(this).apply {
+            setBackgroundColor(Color.WHITE)
+            addView(column, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER,
+            ))
+        })
+        android.util.Log.i("VirtualEngine", "event=launch_icon")
+    }
+
+    private fun launchIcon(): android.graphics.Bitmap? {
+        val path = intent.getStringExtra(EXTRA_ICON) ?: return null
+        val root = File(filesDir, "virtual-engine").canonicalFile
+        val icon = runCatching { File(path).canonicalFile }.getOrNull() ?: return null
+        if (!icon.path.startsWith(root.path + File.separator) || !icon.isFile) return null
+        val decoded = BitmapFactory.decodeFile(icon.path) ?: return null
+        return roundedIcon(decoded)
+    }
+
+    private fun roundedIcon(source: android.graphics.Bitmap): android.graphics.Bitmap {
+        val side = minOf(source.width, source.height)
+        val left = (source.width - side) / 2
+        val top = (source.height - side) / 2
+        val square = if (source.width == side && source.height == side) {
+            source
+        } else {
+            android.graphics.Bitmap.createBitmap(source, left, top, side, side)
+        }
+        val out = android.graphics.Bitmap.createBitmap(side, side, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(out)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        paint.shader = android.graphics.BitmapShader(
+            square,
+            android.graphics.Shader.TileMode.CLAMP,
+            android.graphics.Shader.TileMode.CLAMP,
+        )
+        val radius = side * 0.22f
+        canvas.drawRoundRect(0f, 0f, side.toFloat(), side.toFloat(), radius, radius, paint)
+        if (square !== source) square.recycle()
+        source.recycle()
+        return out
+    }
+
     private fun show(message: String) {
         body.text = message
         if (body.parent == null) {
@@ -231,6 +309,8 @@ open class GuestStubActivity : Activity() {
     companion object {
         const val EXTRA_SLOT = "dev.vhyng.virtualengine.extra.SLOT"
         const val EXTRA_GENERATION = "dev.vhyng.virtualengine.extra.GENERATION"
+        const val EXTRA_ICON = "dev.vhyng.virtualengine.extra.ICON"
+        const val EXTRA_LABEL = "dev.vhyng.virtualengine.extra.LABEL"
         const val EXTRA_PROCESS = "dev.vhyng.virtualengine.extra.PROCESS"
         const val EXTRA_PID = "dev.vhyng.virtualengine.extra.PID"
     }
