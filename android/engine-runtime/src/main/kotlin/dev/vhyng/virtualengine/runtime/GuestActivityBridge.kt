@@ -51,6 +51,7 @@ object GuestActivityBridge {
             "Landroid/os/Process;->setArgV0",
         )
         startupStage("客人窗口身份初始化") { GuestWindowIdentity.install(host.packageName) }
+        startupStage("客人进程查询初始化") { GuestActivityServices.install() }
         val apk = catalogApk(host, payload.apkPath)
         val resources = resourcesFor(apk, host)
         val classLoader = GuestDex.open(apk, nativeLibraryPath(payload))
@@ -435,3 +436,4 @@ object GuestActivityBridge {
         return found.get(this) as T
     }
 }
+
