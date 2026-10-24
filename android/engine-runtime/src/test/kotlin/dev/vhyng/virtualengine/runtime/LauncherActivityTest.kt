@@ -21,6 +21,7 @@ class LauncherActivityTest {
         assertEquals("org.example.guest.Main", LauncherActivity.fromManifest(xml) { name, enabled ->
             enabled || name == "org.example.guest.Icon"
         })
+        assertEquals(setOf("org.example.guest.Icon"), LauncherActivity.launcherNamesFromManifest(xml))
     }
 
     @Test

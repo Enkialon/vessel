@@ -5,6 +5,7 @@ import android.content.pm.*
 import android.os.Process
 import dev.vhyng.virtualengine.api.EngineErrorCode
 import dev.vhyng.virtualengine.api.EngineException
+import java.io.File
 
 /** Context-scoped archive queries; installation provenance and permission checks stay real. */
 internal object GuestPackageMetadata {
@@ -12,9 +13,7 @@ internal object GuestPackageMetadata {
 
     private class Manager(private val source: PackageManager, private val payload: GuestPayload) : DelegatingPackageManager(source) {
         private fun archive(flags: Long): PackageInfo {
-            val info = source.getPackageArchiveInfo(payload.apkPath,
-                PackageManager.PackageInfoFlags.of(flags or PackageManager.MATCH_DISABLED_COMPONENTS.toLong()))
-                ?: throw PackageManager.NameNotFoundException(payload.packageName)
+            val info = ArchiveComponents.load(File(payload.apkPath), source)
             info.applicationInfo?.apply {
                 sourceDir = payload.apkPath
                 publicSourceDir = payload.apkPath

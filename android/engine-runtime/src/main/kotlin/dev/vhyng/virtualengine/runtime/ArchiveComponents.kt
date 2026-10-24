@@ -1,0 +1,230 @@
+package dev.vhyng.virtualengine.runtime
+
+import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
+import android.content.pm.ComponentInfo
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.content.pm.ProviderInfo
+import android.content.pm.ServiceInfo
+import android.os.Bundle
+import dev.vhyng.virtualengine.api.EngineErrorCode
+import dev.vhyng.virtualengine.api.EngineException
+import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Component list captured once at install. Launch and package queries read this file
+ * instead of opening the APK again.
+ */
+object ArchiveComponents {
+    const val FILE_NAME = "components.json"
+    private const val SCHEMA = 2
+    private val launchers = HashMap<String, Set<String>>()
+    private val records = HashMap<String, JSONObject>()
+
+    fun fileFor(apk: File): File = File(apk.parentFile, FILE_NAME)
+
+    fun write(info: PackageInfo, launcherNames: Set<String>, dest: File) {
+        dest.parentFile?.mkdirs()
+        val json = JSONObject()
+            .put("schema", SCHEMA)
+            .put("packageName", info.packageName)
+            .put("versionCode", info.longVersionCode)
+            .put("versionName", info.versionName.orEmpty())
+            .put("launchers", JSONArray(launcherNames.toList()))
+        info.applicationInfo?.let { app ->
+            val application = JSONObject()
+                .put("className", app.className.orEmpty())
+                .put("processName", app.processName.orEmpty())
+                .put("theme", app.theme)
+                .put("enabled", app.enabled)
+            bundleJson(app.metaData)?.let { application.put("metaData", it) }
+            json.put("application", application)
+        }
+        json.put("activities", activitiesJson(info.activities))
+        json.put("receivers", activitiesJson(info.receivers))
+        json.put("services", JSONArray().apply {
+            for (service in info.services.orEmpty()) put(component(service))
+        })
+        json.put("providers", JSONArray().apply {
+            for (provider in info.providers.orEmpty()) {
+                put(component(provider)
+                    .put("authority", provider.authority.orEmpty())
+                    .put("initOrder", provider.initOrder)
+                    .put("multiprocess", provider.multiprocess)
+                    .put("grantUriPermissions", provider.grantUriPermissions)
+                    .put("readPermission", provider.readPermission.orEmpty())
+                    .put("writePermission", provider.writePermission.orEmpty()))
+            }
+        })
+        dest.writeText(json.toString())
+    }
+
+    fun load(apk: File, source: PackageManager): PackageInfo {
+        records[apk.path]?.let { cached ->
+            return toPackageInfo(cached)
+        }
+        val stored = fileFor(apk)
+        if (stored.isFile) {
+            val json = runCatching { JSONObject(stored.readText()) }.getOrNull()
+            if (json != null && json.optInt("schema") == SCHEMA && json.has("packageName")) {
+                remember(apk, json)
+                return toPackageInfo(json)
+            }
+        }
+        val flags = PackageManager.GET_ACTIVITIES or PackageManager.GET_META_DATA or
+            PackageManager.GET_PROVIDERS or PackageManager.GET_SERVICES or
+            PackageManager.GET_RECEIVERS or PackageManager.MATCH_DISABLED_COMPONENTS
+        val parsed = source.getPackageArchiveInfo(apk.path, flags)
+            ?: throw EngineException(EngineErrorCode.INVALID_ARGUMENT, "无法解析 APK 清单")
+        val names = runCatching { LauncherActivity.launcherNames(apk) }.getOrDefault(emptySet())
+        runCatching { write(parsed, names, stored) }
+        launchers[apk.path] = names
+        return parsed
+    }
+
+    fun launcherClass(
+        apk: File,
+        info: PackageInfo,
+        fallback: String?,
+        enabled: ((String, Boolean) -> Boolean)? = null,
+    ): String {
+        val names = launchers[apk.path]
+        if (names == null) {
+            return fallback ?: throw IllegalArgumentException("清单里没有可启动的 Activity")
+        }
+        val activities = info.activities.orEmpty()
+        for (activity in activities) {
+            if (activity.name !in names) continue
+            if (!(enabled?.invoke(activity.name, activity.enabled) ?: activity.enabled)) continue
+            return activity.targetActivity ?: activity.name
+        }
+        for (activity in activities) {
+            if (!(enabled?.invoke(activity.name, activity.enabled) ?: activity.enabled)) continue
+            return activity.targetActivity ?: activity.name
+        }
+        return fallback ?: throw IllegalArgumentException("清单里没有可启动的 Activity")
+    }
+
+    private fun remember(apk: File, json: JSONObject) {
+        records[apk.path] = json
+        launchers[apk.path] = json.optJSONArray("launchers").toSet()
+    }
+
+    private fun activitiesJson(items: Array<out ActivityInfo>?): JSONArray = JSONArray().apply {
+        for (item in items.orEmpty()) {
+            put(component(item).put("theme", item.theme).put("targetActivity", item.targetActivity.orEmpty()))
+        }
+    }
+
+    private fun component(item: ComponentInfo): JSONObject {
+        val json = JSONObject()
+            .put("name", item.name)
+            .put("processName", item.processName.orEmpty())
+            .put("enabled", item.enabled)
+            .put("exported", item.exported)
+        bundleJson(item.metaData)?.let { json.put("metaData", it) }
+        return json
+    }
+
+    private fun toPackageInfo(json: JSONObject): PackageInfo {
+        val info = PackageInfo()
+        info.packageName = json.getString("packageName")
+        info.versionName = json.optString("versionName").ifEmpty { null }
+        info.longVersionCode = json.optLong("versionCode")
+        val app = json.optJSONObject("application")
+        val appInfo = ApplicationInfo()
+        appInfo.packageName = info.packageName
+        appInfo.className = app?.optString("className")?.ifEmpty { null }
+        appInfo.processName = app?.optString("processName")?.ifEmpty { null }
+        appInfo.theme = app?.optInt("theme") ?: 0
+        appInfo.enabled = app?.optBoolean("enabled", true) ?: true
+        appInfo.metaData = bundleOf(app?.optJSONObject("metaData"))
+        info.applicationInfo = appInfo
+        info.activities = activities(json.optJSONArray("activities"), appInfo)
+        info.receivers = activities(json.optJSONArray("receivers"), appInfo)
+        info.services = services(json.optJSONArray("services"), appInfo)
+        info.providers = providers(json.optJSONArray("providers"), appInfo)
+        return info
+    }
+
+    private fun activities(array: JSONArray?, app: ApplicationInfo): Array<ActivityInfo> =
+        List(array?.length() ?: 0) { index ->
+            val item = array!!.getJSONObject(index)
+            ActivityInfo().apply {
+                fill(item, app)
+                theme = item.optInt("theme")
+                targetActivity = item.optString("targetActivity").ifEmpty { null }
+            }
+        }.toTypedArray()
+
+    private fun services(array: JSONArray?, app: ApplicationInfo): Array<ServiceInfo> =
+        List(array?.length() ?: 0) { index ->
+            ServiceInfo().apply { fill(array!!.getJSONObject(index), app) }
+        }.toTypedArray()
+
+    private fun providers(array: JSONArray?, app: ApplicationInfo): Array<ProviderInfo> =
+        List(array?.length() ?: 0) { index ->
+            val item = array!!.getJSONObject(index)
+            ProviderInfo().apply {
+                fill(item, app)
+                authority = item.optString("authority").ifEmpty { null }
+                initOrder = item.optInt("initOrder")
+                multiprocess = item.optBoolean("multiprocess")
+                grantUriPermissions = item.optBoolean("grantUriPermissions")
+                readPermission = item.optString("readPermission").ifEmpty { null }
+                writePermission = item.optString("writePermission").ifEmpty { null }
+            }
+        }.toTypedArray()
+
+    private fun ComponentInfo.fill(item: JSONObject, app: ApplicationInfo) {
+        packageName = app.packageName
+        name = item.getString("name")
+        processName = item.optString("processName").ifEmpty { null }
+        enabled = item.optBoolean("enabled", true)
+        exported = item.optBoolean("exported")
+        metaData = bundleOf(item.optJSONObject("metaData"))
+        applicationInfo = app
+    }
+
+    private fun bundleJson(bundle: Bundle?): JSONObject? {
+        if (bundle == null || bundle.isEmpty) return null
+        val json = JSONObject()
+        for (key in bundle.keySet()) {
+            when (val value = bundle.get(key)) {
+                is String -> json.put(key, JSONObject().put("t", "s").put("v", value))
+                is Int -> json.put(key, JSONObject().put("t", "i").put("v", value))
+                is Boolean -> json.put(key, JSONObject().put("t", "b").put("v", value))
+                is Long -> json.put(key, JSONObject().put("t", "l").put("v", value))
+                is Float -> json.put(key, JSONObject().put("t", "f").put("v", value.toDouble()))
+                else -> Unit
+            }
+        }
+        return json.takeIf { it.length() > 0 }
+    }
+
+    private fun bundleOf(json: JSONObject?): Bundle? {
+        if (json == null || json.length() == 0) return null
+        val bundle = Bundle()
+        val keys = json.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val item = json.optJSONObject(key) ?: continue
+            when (item.optString("t")) {
+                "s" -> bundle.putString(key, item.optString("v"))
+                "i" -> bundle.putInt(key, item.optInt("v"))
+                "b" -> bundle.putBoolean(key, item.optBoolean("v"))
+                "l" -> bundle.putLong(key, item.optLong("v"))
+                "f" -> bundle.putFloat(key, item.optDouble("v").toFloat())
+            }
+        }
+        return bundle
+    }
+
+    private fun JSONArray?.toSet(): Set<String> {
+        if (this == null) return emptySet()
+        return List(length()) { index -> getString(index) }.toSet()
+    }
+}

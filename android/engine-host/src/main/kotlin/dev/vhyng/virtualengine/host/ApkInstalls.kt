@@ -11,6 +11,7 @@ import dev.vhyng.virtualengine.api.EngineErrorCode
 import dev.vhyng.virtualengine.api.EngineException
 import dev.vhyng.virtualengine.api.EngineJson
 import dev.vhyng.virtualengine.api.InstallResult
+import dev.vhyng.virtualengine.runtime.ArchiveComponents
 import dev.vhyng.virtualengine.runtime.LauncherActivity
 import java.io.File
 import java.security.MessageDigest
@@ -58,7 +59,7 @@ internal object ApkInstalls {
             native.inspectStaged(ticket)
             val base = File(native.stagingFile(ticket, "base.apk"))
             val baseSigner = verifySignature(base)
-            val baseInfo = readArchive(source.packageManager, base)
+            val baseInfo = readComponents(source.packageManager, base)
             if (!baseInfo.sharedUserId.isNullOrBlank()) {
                 throw EngineException(EngineErrorCode.UNSUPPORTED, "sharedUserId 不在支持范围内")
             }
@@ -83,6 +84,8 @@ internal object ApkInstalls {
             metadata.putNullable("label", baseInfo.applicationInfo?.loadLabel(source.packageManager)?.toString())
             val declared = baseInfo.activities?.firstOrNull()?.name
             val launcher = runCatching { LauncherActivity.resolve(base, declared) }.getOrNull()
+            val launcherNames = runCatching { LauncherActivity.launcherNames(base) }.getOrDefault(emptySet())
+            ArchiveComponents.write(baseInfo, launcherNames, File(native.stagingFile(ticket, ArchiveComponents.FILE_NAME)))
             metadata.putNullable("entryClass", baseInfo.applicationInfo?.metaData?.getString(ENTRY_META))
             metadata.putNullable("activityClass", launcher ?: declared)
             val json = native.commitInstall(spaceId, ticket, baseInfo.packageName, metadata.toString())
@@ -104,6 +107,19 @@ internal object ApkInstalls {
         val digest = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
         return digest.joinToString("") { byte -> "%02x".format(byte) }
     }
+
+    private fun readComponents(packageManager: PackageManager, apk: File) =
+        packageManager.getPackageArchiveInfo(
+            apk.absolutePath,
+            PackageManager.GET_META_DATA or PackageManager.GET_ACTIVITIES or PackageManager.GET_PROVIDERS or
+                PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS or
+                PackageManager.MATCH_DISABLED_COMPONENTS,
+        )?.also { info ->
+            info.applicationInfo?.apply {
+                sourceDir = apk.absolutePath
+                publicSourceDir = apk.absolutePath
+            }
+        } ?: throw EngineException(EngineErrorCode.INVALID_ARGUMENT, "无法解析 APK 清单")
 
     private fun readArchive(packageManager: PackageManager, apk: File) =
         packageManager.getPackageArchiveInfo(

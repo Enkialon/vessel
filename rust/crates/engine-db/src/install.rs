@@ -458,6 +458,13 @@ impl Registry {
                 publish_readonly(&icon_src, &icon_dest)?;
             }
         }
+        let components_src = self.layout.staging_dir(&ticket.id)?.join("components.json");
+        if components_src.is_file() {
+            let components_dest = self.layout.resolve_within(&catalog, Path::new("components.json"))?;
+            if !components_dest.exists() {
+                publish_readonly(&components_src, &components_dest)?;
+            }
+        }
         let manifest = serde_json::json!({
             "packageName": package_name.as_str(),
             "revisionId": revision.as_str(),
@@ -657,6 +664,7 @@ fn is_staging_id(id: &str) -> bool {
 fn is_staged_name(name: &str) -> bool {
     name == "base.apk"
         || name == "icon.png"
+        || name == "components.json"
         || (name.starts_with("split-")
             && name.ends_with(".apk")
             && name[6..name.len() - 4]

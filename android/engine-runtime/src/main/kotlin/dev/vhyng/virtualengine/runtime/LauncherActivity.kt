@@ -9,6 +9,22 @@ object LauncherActivity {
         return fromManifest(xml, enabled) ?: fallback ?: throw IllegalArgumentException("清单里没有可启动的 Activity")
     }
 
+    /** Declared MAIN/LAUNCHER component names, including ones the manifest marks disabled. */
+    fun launcherNames(apk: File): Set<String> = ApkFile(apk).use { launcherNamesFromManifest(it.manifestXml) }
+
+    fun launcherNamesFromManifest(xml: String): Set<String> {
+        val packageName = Regex("""\bpackage="([^"]+)"""").find(xml)?.groupValues?.get(1)
+        val names = linkedSetOf<String>()
+        for (block in activityBlocks(xml)) {
+            val header = block.substringBefore('>')
+            val declared = Regex("""android:name="([^"]+)"""").find(header)?.groupValues?.get(1) ?: continue
+            val launcher = block.contains("android.intent.action.MAIN") &&
+                block.contains("android.intent.category.LAUNCHER")
+            if (launcher) names += qualify(packageName, declared)
+        }
+        return names
+    }
+
     fun fromManifest(xml: String, enabled: ((String, Boolean) -> Boolean)? = null): String? {
         val packageName = Regex("""\bpackage="([^"]+)"""").find(xml)?.groupValues?.get(1)
         var chosen: String? = null

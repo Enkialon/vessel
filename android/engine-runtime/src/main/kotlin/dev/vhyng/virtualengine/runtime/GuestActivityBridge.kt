@@ -9,7 +9,6 @@ import android.content.Intent
 import android.content.ComponentName
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageInfo
-import android.content.pm.PackageManager
 import android.content.res.AssetManager
 import android.content.res.Resources
 import android.view.ContextThemeWrapper
@@ -42,7 +41,8 @@ object GuestActivityBridge {
         environment?.let { active ->
             check(active.payload.apkPath == payload.apkPath && active.payload.dataDir == payload.dataDir)
             return launchActivity(host, active, guestIntent(host, active.classLoader)
-                ?: Intent().setClassName(payload.packageName, LauncherActivity.resolve(File(payload.apkPath), payload.activityClass, GuestComponentSettings::enabled)))
+                ?: Intent().setClassName(payload.packageName, ArchiveComponents.launcherClass(
+                    File(payload.apkPath), active.archive, payload.activityClass, GuestComponentSettings::enabled)))
         }
         HiddenApiBypass.addHiddenApiExemptions(
             "Landroid/app/",
@@ -60,11 +60,7 @@ object GuestActivityBridge {
             nativeLibraryPath(payload),
             host.classLoader,
         )
-        val archive = host.packageManager.getPackageArchiveInfo(
-            apk.path,
-            PackageManager.GET_ACTIVITIES or PackageManager.GET_META_DATA or PackageManager.GET_PROVIDERS or
-                PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS or PackageManager.MATCH_DISABLED_COMPONENTS,
-        ) ?: throw EngineException(EngineErrorCode.INVALID_ARGUMENT, "无法解析 APK 清单")
+        val archive = ArchiveComponents.load(apk, host.packageManager)
         archive.applicationInfo?.apply {
             sourceDir = apk.path
             publicSourceDir = apk.path
@@ -75,7 +71,9 @@ object GuestActivityBridge {
                 it.authority.orEmpty().split(';').filter(String::isNotBlank)
             }.toSet())
         }
-        val className = LauncherActivity.resolve(apk, payload.activityClass, GuestComponentSettings::enabled)
+        val className = ArchiveComponents.launcherClass(
+            apk, archive, payload.activityClass, GuestComponentSettings::enabled,
+        )
         val activityInfo = archive.activities?.firstOrNull { it.name == className }
             ?: throw EngineException(EngineErrorCode.UNSUPPORTED, "清单里没有 $className")
         val thread = Class.forName("android.app.ActivityThread")
