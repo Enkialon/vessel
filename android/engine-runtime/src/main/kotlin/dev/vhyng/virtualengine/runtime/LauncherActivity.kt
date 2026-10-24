@@ -13,7 +13,10 @@ object LauncherActivity {
         val packageName = Regex("""\bpackage="([^"]+)"""").find(xml)?.groupValues?.get(1)
         var chosen: String? = null
         for (block in activityBlocks(xml)) {
-            val raw = Regex("""android:name="([^"]+)"""").find(block)?.groupValues?.get(1) ?: continue
+            val header = block.substringBefore('>')
+            if (Regex("""android:enabled="false"""").containsMatchIn(header)) continue
+            val attribute = if (header.startsWith("<activity-alias")) "targetActivity" else "name"
+            val raw = Regex("""android:$attribute="([^"]+)"""").find(header)?.groupValues?.get(1) ?: continue
             val name = qualify(packageName, raw)
             val launcher = block.contains("android.intent.action.MAIN") &&
                 block.contains("android.intent.category.LAUNCHER")
@@ -25,7 +28,7 @@ object LauncherActivity {
 
     private fun activityBlocks(xml: String): List<String> {
         val blocks = mutableListOf<String>()
-        val pattern = Regex("""<(activity|activity-alias)\b[\s\S]*?</\1>""")
+        val pattern = Regex("""<(activity-alias|activity)(?=[\s/>])[^>]*(?:/>|>[\s\S]*?</\1\s*>)""")
         pattern.findAll(xml).forEach { blocks += it.value }
         return blocks
     }

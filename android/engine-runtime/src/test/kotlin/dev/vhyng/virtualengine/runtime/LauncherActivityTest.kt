@@ -5,6 +5,29 @@ import org.junit.Test
 
 class LauncherActivityTest {
     @Test
+    fun enabledLauncherAliasLoadsItsTargetInsteadOfTheAliasClass() {
+        val xml = """
+            <manifest package="org.example.guest"><application>
+              <activity android:name=".Setup" />
+              <activity android:name=".Main" />
+              <activity-alias android:name=".DisabledIcon" android:enabled="false" android:targetActivity=".Other">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity-alias>
+              <activity-alias android:name=".Icon" android:targetActivity=".Main">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity-alias>
+            </application></manifest>
+        """.trimIndent()
+        assertEquals("org.example.guest.Main", LauncherActivity.fromManifest(xml))
+    }
+
+    @Test
     fun launcherIntentWinsOverTheFirstActivity() {
         val xml = """
             <manifest package="org.example.app">
