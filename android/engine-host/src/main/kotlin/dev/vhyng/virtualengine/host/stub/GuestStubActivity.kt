@@ -189,11 +189,8 @@ open class GuestStubActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        hosted?.let { guest ->
-            Activity::class.java.getDeclaredMethod(
-                "onActivityResult", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Intent::class.java,
-            ).apply { isAccessible = true }.invoke(guest, requestCode, resultCode, data)
-        }
+        val guest = hosted ?: return
+        GuestActivityBridge.activityResult(guest, requestCode, resultCode, data)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

@@ -36,6 +36,24 @@ object GuestActivityBridge {
     fun retainHost(host: Activity) { hosts += host }
     fun releaseHost(host: Activity): Boolean { hosts -= host; return hosts.isEmpty() }
 
+    fun activityResult(guest: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
+        data?.setExtrasClassLoader(guest.classLoader)
+        HiddenApiBypass.addHiddenApiExemptions("Landroid/app/Activity;->dispatchActivityResult")
+        // Android 16's dispatcher has a reason parameter. It also handles the framework's
+        // result bookkeeping before invoking AndroidX / guest overrides.
+        val dispatch = Activity::class.java.getDeclaredMethod(
+            "dispatchActivityResult", String::class.java, Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType, Intent::class.java, String::class.java,
+        ).apply { isAccessible = true }
+        try {
+            dispatch.invoke(guest, null, requestCode, resultCode, data, "guest-result")
+        } catch (error: java.lang.reflect.InvocationTargetException) {
+            // A guest callback failure is a real failure. Retrying would deliver the same
+            // result twice and conceal the original exception.
+            throw error.targetException
+        }
+    }
+
     fun start(host: Activity, payload: GuestPayload): Activity {
         environment?.let { active ->
             check(active.payload.apkPath == payload.apkPath && active.payload.dataDir == payload.dataDir)
