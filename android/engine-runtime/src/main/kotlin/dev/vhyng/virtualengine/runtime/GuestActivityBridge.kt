@@ -73,6 +73,8 @@ object GuestActivityBridge {
         startupStage("客人通知渠道初始化") {
             GuestNotificationChannels.install(host.packageName, payload.packageName, payload.dataDir)
         }
+        // Bind Chromium while ActivityThread still names the host Application.
+        startupStage("客人 WebView 初始化") { GuestWebView.prepare(host, payload.dataDir) }
         val apk = catalogApk(host, payload.apkPath)
         val resources = resourcesFor(apk, host)
         val classLoader = GuestDex.open(apk, nativeLibraryPath(payload))
