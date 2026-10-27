@@ -348,14 +348,22 @@ object GuestActivityBridge {
     }
 
     fun stop(guest: Activity) = startupStage("Activity.onStop") {
-        Activity::class.java.getDeclaredMethod("performStop", Boolean::class.javaPrimitiveType, String::class.java)
-            .apply { isAccessible = true }.invoke(guest, false, "guest-stop")
+        try {
+            Activity::class.java.getDeclaredMethod("performStop", Boolean::class.javaPrimitiveType, String::class.java)
+                .apply { isAccessible = true }.invoke(guest, false, "guest-stop")
+        } finally {
+            FilePreferences.awaitPendingWrites()
+        }
         Unit
     }
 
     fun destroy(guest: Activity) = startupStage("Activity.onDestroy") {
-        Activity::class.java.getDeclaredMethod("performDestroy")
-            .apply { isAccessible = true }.invoke(guest)
+        try {
+            Activity::class.java.getDeclaredMethod("performDestroy")
+                .apply { isAccessible = true }.invoke(guest)
+        } finally {
+            FilePreferences.awaitPendingWrites()
+        }
         Unit
     }
 

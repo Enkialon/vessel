@@ -18,7 +18,9 @@ internal object GuestComponentSettings {
         applicationDefault = archive.applicationInfo?.enabled ?: true
         declared = (archive.activities.orEmpty().toList() + archive.receivers.orEmpty() +
             archive.services.orEmpty() + archive.providers.orEmpty()).associate { it.name to it.enabled }
-        preferences = FilePreferences(File(dataDir, "component-enabled.prefs"))
+        preferences = FilePreferences.open(
+            File(dataDir, "component-enabled.prefs"), archive.applicationInfo?.targetSdkVersion ?: 36,
+        )
     }
 
     fun get(component: ComponentName): Int {

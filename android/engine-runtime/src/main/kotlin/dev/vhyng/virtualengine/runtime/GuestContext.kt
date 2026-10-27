@@ -106,7 +106,7 @@ class GuestContext(
     ): SQLiteDatabase = SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name).path, factory, errorHandler)
 
     override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
-        FilePreferences(File(prefsDir, "${safeName(name)}.prefs"))
+        FilePreferences.open(File(prefsDir, "${safeName(name)}.prefs"), applicationInfo.targetSdkVersion)
 
     override fun getResources(): Resources = guestResources
 
