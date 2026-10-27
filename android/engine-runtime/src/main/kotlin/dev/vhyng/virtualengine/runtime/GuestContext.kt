@@ -131,7 +131,8 @@ class GuestContext(
     }
 
     override fun queryPackage(name: String): PackageInfo =
-        PackageVisibilityAdapter.lookup(packageManager, guestPackage, archivePath, name, 0)
+        if (guestPackageManager != null) packageManager.getPackageInfo(name, 0)
+        else PackageVisibilityAdapter.lookup(packageManager, guestPackage, archivePath, name, 0)
 
     private fun safeName(name: String): String {
         val base = name.substringAfterLast('/').substringAfterLast('\\')

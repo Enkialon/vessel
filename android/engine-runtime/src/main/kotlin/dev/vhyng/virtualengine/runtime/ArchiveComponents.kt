@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.ComponentInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.pm.PermissionInfo
 import android.content.pm.ProviderInfo
 import android.content.pm.ServiceInfo
 import android.os.Bundle
@@ -20,7 +21,7 @@ import org.json.JSONObject
  */
 object ArchiveComponents {
     const val FILE_NAME = "components.json"
-    private const val SCHEMA = 2
+    private const val SCHEMA = 4
     private val launchers = HashMap<String, Set<String>>()
     private val records = HashMap<String, JSONObject>()
 
@@ -34,10 +35,35 @@ object ArchiveComponents {
             .put("versionCode", info.longVersionCode)
             .put("versionName", info.versionName.orEmpty())
             .put("launchers", JSONArray(launcherNames.toList()))
+            .put("requestedPermissions", JSONArray(info.requestedPermissions.orEmpty().toList()))
+            .put("requestedPermissionsFlags", JSONArray(info.requestedPermissionsFlags?.toList().orEmpty()))
+        json.put("permissions", JSONArray().apply {
+            for (permission in info.permissions.orEmpty()) {
+                put(JSONObject().put("name", permission.name).put("packageName", permission.packageName)
+                    .put("group", permission.group.orEmpty()).put("protectionLevel", permission.protectionLevel)
+                    .put("flags", permission.flags).put("labelRes", permission.labelRes)
+                    .put("descriptionRes", permission.descriptionRes).put("icon", permission.icon)
+                    .put("nonLocalizedLabel", permission.nonLocalizedLabel?.toString().orEmpty()).also {
+                        bundleJson(permission.metaData)?.let { data -> it.put("metaData", data) }
+                    })
+            }
+        })
         info.applicationInfo?.let { app ->
             val application = JSONObject()
                 .put("className", app.className.orEmpty())
                 .put("processName", app.processName.orEmpty())
+                .put("minSdkVersion", app.minSdkVersion)
+                .put("targetSdkVersion", app.targetSdkVersion)
+                .put("flags", app.flags)
+                .put("name", app.name.orEmpty())
+                .put("permission", app.permission.orEmpty())
+                .put("taskAffinity", app.taskAffinity.orEmpty())
+                .put("appComponentFactory", app.appComponentFactory.orEmpty())
+                .put("labelRes", app.labelRes)
+                .put("nonLocalizedLabel", app.nonLocalizedLabel?.toString().orEmpty())
+                .put("icon", app.icon)
+                .put("logo", app.logo)
+                .put("descriptionRes", app.descriptionRes)
                 .put("theme", app.theme)
                 .put("enabled", app.enabled)
             bundleJson(app.metaData)?.let { application.put("metaData", it) }
@@ -76,7 +102,7 @@ object ArchiveComponents {
         }
         val flags = PackageManager.GET_ACTIVITIES or PackageManager.GET_META_DATA or
             PackageManager.GET_PROVIDERS or PackageManager.GET_SERVICES or
-            PackageManager.GET_RECEIVERS or PackageManager.MATCH_DISABLED_COMPONENTS
+            PackageManager.GET_RECEIVERS or PackageManager.GET_PERMISSIONS or PackageManager.MATCH_DISABLED_COMPONENTS
         val parsed = source.getPackageArchiveInfo(apk.path, flags)
             ?: throw EngineException(EngineErrorCode.INVALID_ARGUMENT, "无法解析 APK 清单")
         val names = runCatching { LauncherActivity.launcherNames(apk) }.getOrDefault(emptySet())
@@ -134,11 +160,46 @@ object ArchiveComponents {
         info.packageName = json.getString("packageName")
         info.versionName = json.optString("versionName").ifEmpty { null }
         info.longVersionCode = json.optLong("versionCode")
+        info.requestedPermissions = json.optJSONArray("requestedPermissions")?.let { array ->
+            Array(array.length()) { array.getString(it) }.takeIf { it.isNotEmpty() }
+        }
+        info.requestedPermissionsFlags = json.optJSONArray("requestedPermissionsFlags")?.let { array ->
+            IntArray(array.length()) { array.getInt(it) }.takeIf { it.isNotEmpty() }
+        }
+        info.permissions = json.optJSONArray("permissions")?.let { array ->
+            Array(array.length()) { index ->
+                val item = array.getJSONObject(index)
+                PermissionInfo().apply {
+                    name = item.getString("name")
+                    packageName = item.getString("packageName")
+                    group = item.optString("group").ifEmpty { null }
+                    protectionLevel = item.getInt("protectionLevel")
+                    flags = item.getInt("flags")
+                    labelRes = item.optInt("labelRes")
+                    descriptionRes = item.optInt("descriptionRes")
+                    icon = item.optInt("icon")
+                    nonLocalizedLabel = item.optString("nonLocalizedLabel").ifEmpty { null }
+                    metaData = bundleOf(item.optJSONObject("metaData"))
+                }
+            }.takeIf { it.isNotEmpty() }
+        }
         val app = json.optJSONObject("application")
         val appInfo = ApplicationInfo()
         appInfo.packageName = info.packageName
         appInfo.className = app?.optString("className")?.ifEmpty { null }
         appInfo.processName = app?.optString("processName")?.ifEmpty { null }
+        appInfo.minSdkVersion = app?.optInt("minSdkVersion") ?: 0
+        appInfo.targetSdkVersion = app?.optInt("targetSdkVersion") ?: 0
+        appInfo.flags = app?.optInt("flags") ?: 0
+        appInfo.name = app?.optString("name")?.ifEmpty { null }
+        appInfo.permission = app?.optString("permission")?.ifEmpty { null }
+        appInfo.taskAffinity = app?.optString("taskAffinity")?.ifEmpty { null }
+        appInfo.appComponentFactory = app?.optString("appComponentFactory")?.ifEmpty { null }
+        appInfo.labelRes = app?.optInt("labelRes") ?: 0
+        appInfo.nonLocalizedLabel = app?.optString("nonLocalizedLabel")?.ifEmpty { null }
+        appInfo.icon = app?.optInt("icon") ?: 0
+        appInfo.logo = app?.optInt("logo") ?: 0
+        appInfo.descriptionRes = app?.optInt("descriptionRes") ?: 0
         appInfo.theme = app?.optInt("theme") ?: 0
         appInfo.enabled = app?.optBoolean("enabled", true) ?: true
         appInfo.metaData = bundleOf(app?.optJSONObject("metaData"))

@@ -35,7 +35,50 @@ internal object GuestPackageMetadata {
                 info.services = info.services?.filter { it.enabled }?.toTypedArray()
                 info.providers = info.providers?.filter { it.enabled }?.toTypedArray()
             }
+            if (flags and PackageManager.GET_META_DATA.toLong() == 0L) {
+                info.applicationInfo?.metaData = null
+                (info.activities.orEmpty().toList() + info.receivers.orEmpty() +
+                    info.services.orEmpty() + info.providers.orEmpty()).forEach { it.metaData = null }
+                info.permissions.orEmpty().forEach { it.metaData = null }
+            }
+            if (flags and PackageManager.GET_ACTIVITIES.toLong() == 0L) info.activities = null
+            if (flags and PackageManager.GET_RECEIVERS.toLong() == 0L) info.receivers = null
+            if (flags and PackageManager.GET_SERVICES.toLong() == 0L) info.services = null
+            if (flags and PackageManager.GET_PROVIDERS.toLong() == 0L) info.providers = null
+            if (flags and PackageManager.GET_PERMISSIONS.toLong() == 0L) {
+                info.permissions = null
+                info.requestedPermissions = null
+                info.requestedPermissionsFlags = null
+            }
+            // Return the APK's actual signing information only when requested.
+            attachSignatures(info, flags)
             return info
+        }
+
+        private fun attachSignatures(info: PackageInfo, flags: Long) {
+            @Suppress("DEPRECATION")
+            val wantLegacy = flags and PackageManager.GET_SIGNATURES.toLong() != 0L
+            val wantModern = flags and PackageManager.GET_SIGNING_CERTIFICATES.toLong() != 0L
+            if (!wantLegacy && !wantModern) return
+            @Suppress("DEPRECATION")
+            val signed = source.getPackageArchiveInfo(
+                payload.apkPath,
+                PackageManager.PackageInfoFlags.of(
+                    PackageManager.GET_SIGNING_CERTIFICATES.toLong() or PackageManager.GET_SIGNATURES.toLong(),
+                ),
+            ) ?: return
+            if (wantModern) info.signingInfo = signed.signingInfo
+            if (wantLegacy) {
+                @Suppress("DEPRECATION")
+                var sigs = signed.signatures
+                // Legacy signing queries use the oldest signer after certificate rotation.
+                if (sigs.isNullOrEmpty()) {
+                    val signing = signed.signingInfo
+                    sigs = if (signing?.hasMultipleSigners() == true) signing.apkContentsSigners
+                    else signing?.signingCertificateHistory?.firstOrNull()?.let { arrayOf(it) }
+                }
+                info.signatures = sigs
+            }
         }
 
         private fun unsigned(flags: Int): Long = flags.toLong() and 0xffffffffL
@@ -80,6 +123,10 @@ internal object GuestPackageMetadata {
         override fun getApplicationInfo(name: String, flags: Int): ApplicationInfo = getApplicationInfo(name, PackageManager.ApplicationInfoFlags.of(unsigned(flags)))
         override fun getApplicationInfo(name: String, flags: PackageManager.ApplicationInfoFlags): ApplicationInfo =
             if (name == payload.packageName) requireNotNull(archive(flags.value).applicationInfo) else source.getApplicationInfo(name, flags)
+
+        override fun getTargetSdkVersion(name: String): Int =
+            if (name == payload.packageName) requireNotNull(archive(0).applicationInfo).targetSdkVersion
+            else source.getTargetSdkVersion(name)
 
         override fun getActivityInfo(name: ComponentName, flags: Int): ActivityInfo = getActivityInfo(name, PackageManager.ComponentInfoFlags.of(unsigned(flags)))
         override fun getActivityInfo(name: ComponentName, flags: PackageManager.ComponentInfoFlags): ActivityInfo =

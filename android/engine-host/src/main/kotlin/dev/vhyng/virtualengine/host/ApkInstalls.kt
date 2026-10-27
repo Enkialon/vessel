@@ -118,7 +118,7 @@ internal object ApkInstalls {
         packageManager.getPackageArchiveInfo(
             apk.absolutePath,
             PackageManager.GET_META_DATA or PackageManager.GET_ACTIVITIES or PackageManager.GET_PROVIDERS or
-                PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS or
+                PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS or PackageManager.GET_PERMISSIONS or
                 PackageManager.MATCH_DISABLED_COMPONENTS,
         )?.also { info ->
             info.applicationInfo?.apply {
