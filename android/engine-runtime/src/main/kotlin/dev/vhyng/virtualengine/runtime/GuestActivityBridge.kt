@@ -52,6 +52,9 @@ object GuestActivityBridge {
         )
         startupStage("客人窗口身份初始化") { GuestWindowIdentity.install(host.packageName) }
         startupStage("客人进程查询初始化") { GuestActivityServices.install() }
+        startupStage("客人通知渠道初始化") {
+            GuestNotificationChannels.install(host.packageName, payload.packageName, payload.dataDir)
+        }
         val apk = catalogApk(host, payload.apkPath)
         val resources = resourcesFor(apk, host)
         val classLoader = GuestDex.open(apk, nativeLibraryPath(payload))
