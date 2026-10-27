@@ -1,6 +1,6 @@
 # 能力矩阵
 
-日期：2026-10-23。状态描述当前代码，不把探针失败写成已支持。
+日期：2026-10-27。状态描述当前代码，不把探针失败写成已支持。通用夹具通过不代表任意 APK 的登录或完整性要求已满足。
 
 | 能力 | 优先方案 | 状态 | 说明 |
 |---|---|---|---|
@@ -11,9 +11,13 @@
 | 路径边界 | Rust 目录解析 | 已实现 | 拒绝 `..`、绝对路径、反斜杠和符号链接逃逸。包目录键是十六进制 |
 | APK 导入 | SAF / asset → staging → apksig → commit | 已实现 | 签名在 Kotlin 用 apksig 校验。zip 路径、体积和 arm64 原生库在 Rust 校验。`sharedUserId`、minSdk 超出 1..=36、没有 arm64-v8a 的原生库返回失败 |
 | 合作式 guest | `GuestEntrypoint` + DexClassLoader | 已实现 | 只加载 catalog 里由宿主批准的 APK。任意路径仍被 `GuestLoadGate` 拒绝 |
-| 标准 Activity | 公开 `startActivity` | No-Go | 未在宿主 Manifest 声明的 Activity 预期得到 `ActivityNotFoundException`。不提供隐藏 API 桥 |
-| 包可见性 | `PackageVisibilityAdapter` | 有限实现 | 只在 `GuestContext.queryPackage` 上，对虚拟包名读归档信息。绕过这个包装的 Binder 调用看不到虚拟包 |
-| Service / Provider / Broadcast / Alarm | `ComponentGateway` | 明确拒绝 | 四个调用都抛 `UNSUPPORTED`，不声明伪组件 |
+| 标准 Activity | 预声明宿主 Activity 与受限生命周期桥 | 有限实现 | 同一客人进程的显式清单组件、结果回调及自定义 Parcelable 往返已过真机夹具。桥接使用受限反射；系统仍只注册宿主组件。跨客人进程跳转不支持 |
+| 包可见性 / 清单元数据 | `GuestPackageMetadata` 与 APK 缓存 | 有限实现 | 客人 Context 可读取自身版本、清单组件、SDK 等元数据和原 APK 证书。其他包及安装来源/权限查询仍由真实系统处理；直接绕过 Context 的 Binder 查询没有虚拟安装记录 |
+| 同进程 Provider / 内容观察者 | 客人 Application 与本地 transport | 有限实现 | Provider 在 Application.onCreate 之前初始化；本地观察者与系统观察者分别处理。跨客人进程与向系统发布虚拟 Provider 不支持 |
+| SharedPreferences | 按客人文件共享实例、类型化存储与原子写入 | 进程内已实现 | 类型、集合隔离、编辑事务、apply/commit 顺序、主线程监听、生命周期待写处理、真实写入失败已过真机测试。旧格式丢失的类型只能保留历史读取转换；不提供跨进程共享保证 |
+| WebView 数据目录 | 公共 setDataDirectorySuffix API | 按客人数据目录隔离 | 真机验证同一进程名重启复用时，各空间 Cookie 独立且各自持久化。首次改用独立目录需要重建网页会话；旧槽位目录不迁入，卸载时清理宿主下的 WebView 目录仍待补齐 |
+| 通知渠道与分组 | 真实宿主身份与客人命名空间 | 有限实现 | 创建、查询、删除和真实通知权限查询已过真机隔离测试；发布通知的资源与 PendingIntent 桥接仍未实现 |
+| Service / 静态广播 / Alarm | `ComponentGateway` 与真实系统调用 | 未桥接 | Gateway 返回 UNSUPPORTED；普通 Context 转发系统时，未注册的客人组件不能启动。动态广播仍依赖真实系统权限与宿主 SDK 约束 |
 | 四槽并发 | 状态机 | 已实现 | 第五个 reserve 是 `CONFLICT`。没有做长时间 FD / 内存剖面 |
 | `SYSTEM_PROFILE` | 系统用户真实安装 | `RESERVED` | v1 不实现 |
-| 兼容 Hook | 无 | 未引入 | 没有 native 文件 hook，也没有伪造权限 |
+| 进程内桥接 | Context 包装与受限反射 | 有限实现 | 不包含 native 文件重定向；不伪造权限、签名、安装来源或系统安装身份 |

@@ -1,5 +1,37 @@
 # 兼容性日志
 
+## 2026-10-27 · 配置存储、结果分发与网页会话隔离
+
+对照通用 Context 运行语义，修复了 FilePreferences 的独立陈旧副本、值类型丢失和监听器被忽略的问题。每个客人文件在进程内共用实例；编辑在内存中原子合并，磁盘写入串行排序，过时 apply 快照可合并跳过，commit 等待真实写入结果。集合与 getAll 返回副本，类型不匹配按 Android 语义抛出 ClassCastException。监听器在主线程回调；Activity 停止和销毁时等待待写任务。老 .prefs 文件保持历史读取转换，重新写入的键使用带类型的格式；旧文件已抹除的原始类型无法反推。语义依据 [SharedPreferences API](https://developer.android.com/reference/android/content/SharedPreferences) 与 [Android 16 SharedPreferencesImpl](https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/android16-release/core/java/android/app/SharedPreferencesImpl.java)。
+
+Activity 结果使用 Android 16 带 reason 的五参数 dispatchActivityResult，原四参数查找会失败。调用前设置客人 ClassLoader；客人回调抛出异常时直接传播原异常，禁止重新投递同一结果。依据 [Android 16 Activity 分发实现](https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/android16-release/core/java/android/app/Activity.java)。
+
+WebView 目录改用客人数据目录派生的稳定后缀，避免复用进程槽时复用另一客人的 Cookie。无法设置隔离目录时返回 UNSUPPORTED，不静默沿用已初始化的共享目录。使用 [WebView.setDataDirectorySuffix](https://developer.android.com/reference/android/webkit/WebView#setDataDirectorySuffix(java.lang.String))，首次采用独立目录需重建网页会话。旧槽位目录无法可靠判定所属客人，未迁入新目录；客人卸载后的宿主 WebView 目录清理仍是缺口。
+
+独立导入的测试夹具改成只依赖 Android 的 Java 类，解决 instrumentation APK 不携带宿主 Kotlin 运行库导致的启动失败，并加入自定义 Parcelable 返回值。构建、运行时单元测试通过；真机 12 项回归通过：配置存储 4 项、结果单次分发及异常传播 1 项、元数据 2 项、通知渠道隔离 1 项、组件状态 1 项、本地内容观察者 1 项、WebView 隔离 1 项、导入客人的完整 Activity 往返 1 项。WebView 探针通过同一进程名的四次启动，验证两个数据目录互不继承 Cookie 且各自跨重启保留。探针 Activity 仅存在于 debug 构建。
+
+本批修改不包含产品身份判断或修改服务端拒绝结果；这些通用回归通过不代表此前的账号登录拒绝已经解决。
+
+## 2026-10-27 · 通知渠道的宿主身份与客人隔离
+
+登录响应处理路径中，调试器捕获到 `NotificationManager.getNotificationChannels()` 的 `SecurityException`：系统拒绝宿主包查询虚拟客人包的渠道。该次渠道初始化随后返回空对象，调用者继续访问字段而触发空指针。异常已被客人捕获，普通 logcat 与 crash 缓冲区没有完整记录；需在异常抛出时取栈，不能仅根据最后的空指针定位。
+
+新增通用通知渠道桥接：渠道、分组的创建、查询与删除使用真实宿主身份；按客人数据目录生成持久命名空间，区分不同包及同包不同空间。向客人返回查询结果时过滤其他命名空间并还原 ID，保留系统记录的用户设置。权限查询返回宿主的真实状态；显式查询其他包仍接受系统校验。通知发布、取消及活动通知查询尚未桥接资源和 PendingIntent，保持 `UNSUPPORTED`，不伪造成功。
+
+`:android:engine-runtime:test`、`:app:assembleDebug`、`:app:assembleDebugAndroidTest` 通过。Android 16 真机 `GuestNotificationChannelsTest` 通过，覆盖真实 IPC 下的宿主与两客人隔离、同包不同空间、分组与渠道 ID 往返、元数据保留、真实权限查询，以及删除一个客人分组不影响宿主与另一客人渠道。
+
+覆盖安装修复版后，用短信验证码再次触发同一条登录响应处理路径。调试器单步确认渠道初始化不再抛 `SecurityException`，执行越过原来的空指针位置，且更新服务方法正常返回。随后客人界面显示「应用版本过低」，正文称当前版本过低或经非官方渠道下载，需要升级后重试。不能据此宣称登录完成；没有修改版本、签名、安装身份，也没有绕过检查。运营商一键登录后来出现的「运营商异常」不在此次短信路径验证结论内。
+
+继续检查版本提示时，在弹层关闭回调中读取到其保留的 `CommonRequestResponse`：`success=false`、`error=1049`、请求异常字段 `requestThrowable=null`；原始响应 JSON 为 `message="error"`、`data.error_code=1049`。该次请求路径为 `/passport/auth/one_login_with_mask_mobile/`，响应描述即界面正文。由账号响应的 `ResponseErrorHandler1049` 打开升级弹层，不能称为登录成功回调，也不是通知异常的兜底提示。运行时从客人的 `PackageManager.getPackageInfo()` 查询得到版本名 `40.8.0`、版本号 `400801`，与安装时保存值一致，未发现该查询返回空版本或宿主版本。尚无证据区分服务端的版本策略与来源/完整性策略，也未据此推断请求最终携带的所有元数据均正确。
+
+进一步读取同一类失败响应的 `data.monitor_info`，其中记录 `failure_stage="login"`、`error_code=1049`、`fail_info="1049:need_upgrade_error"`，以及 `carrier_mask_login_error_code=2029`、`carrier_mask_login_fail_info="2029:env_not_safe:phase_2"`。这提供了安全环境校验失败的明确诊断，不能继续将弹层解释为普通版本过旧；该字段没有揭示 phase_2 的具体检测项，尚不能归因于签名、安装来源、调试器或某个单独信号。没有修改检查结果或伪造身份来消除此拒绝。
+
+## 2026-10-27 · 清单应用元数据缓存
+
+对照 APK 清单与客人运行时，发现缓存只保留少数 `ApplicationInfo` 字段，导致清单里的 target SDK 34 在运行时变成 0。缓存 schema 升至 3，保留原清单的 min/target SDK、flags、应用名称、权限、task affinity、组件工厂及标签图标字段；旧 schema 从原 APK 重建。宿主 target SDK 不变，客人的 UID、系统安装状态仍由既有真实身份规则处理。
+
+构建及运行时单元测试通过。`ArchiveComponentsMetadataTest` 两项真机测试通过，覆盖字段往返、缓存对象修改隔离与旧缓存迁移。重新启动后，调试器确认客人读到 target SDK 34，但登录仍返回上述拒绝，因此元数据修复不是已证实的登录根因。额外执行的 `GuestActivityNavigationTest` 未通过；失败日志是测试 APK 在独立客人 ClassLoader 下缺少 `kotlin.jvm.internal.Intrinsics`，该测试结果不计作通过。
+
 ## 2026-10-23 · 去掉内置测试 APK
 
 `guest/sdk-demo` 和 `guest/standard-activity` 已从工程移除。宿主不再打包这两个 APK。安装验证改为从文件选择普通应用。
