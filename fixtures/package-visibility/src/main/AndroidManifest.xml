@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <permission android:name="org.example.packagevisibilityfixture.PRIVATE" android:protectionLevel="signature" />
+    <application android:label="Package visibility fixture" android:hasCode="true">
+        <meta-data android:name="fixture.application" android:value="application-metadata" />
+        <activity android:name=".FixtureActivity" android:exported="true">
+            <meta-data android:name="fixture.activity" android:value="activity-metadata" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
