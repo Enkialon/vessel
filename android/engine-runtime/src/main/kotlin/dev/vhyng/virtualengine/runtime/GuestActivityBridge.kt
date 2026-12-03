@@ -331,7 +331,14 @@ object GuestActivityBridge {
             if (themeBg is android.graphics.drawable.ColorDrawable && !isBlankFill(themeBg.color)) {
                 return themeBg.color
             }
-            val themeColor = typed.getColor(0, 0)
+            // windowBackground may be a drawable instead of a color. getColor resolves the
+            // same resource as a ColorStateList and throws when it is not one; "not a color"
+            // is a normal answer here, not a guest startup failure.
+            val themeColor = try {
+                typed.getColor(0, 0)
+            } catch (error: android.content.res.Resources.NotFoundException) {
+                0
+            }
             if (!isBlankFill(themeColor)) return themeColor
         } finally {
             typed.recycle()

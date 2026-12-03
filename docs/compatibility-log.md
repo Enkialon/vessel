@@ -1,5 +1,17 @@
 # 兼容性日志
 
+## 2026-12-04 · 启动入口解析、导航栏颜色与清单缓存
+
+客人清单里的自闭合 `<activity .../>` 被 `[^>]*` 贪婪吞掉了 `/>` 的 `/`，使 `/>` 分支永远匹配不上，正则继续吃到下一个 `</activity>`，把下一个 Activity 的 MAIN/LAUNCHER 过滤器并进当前块。结果是清单里第一个自闭合、没有启动过滤器的 Activity 被当成启动入口。以导入应用复现时，引擎拉起 `component.increase.motivate.MotivateContainerActivity`；该组件在正常启动流程之外抛 `RuntimeException: url 为空，请在 DomainsManager 类中配置 increase 对应 url`（SoulNet.java:145），`dev.vhyng.virtualengine:guest0` 随即退出。标签属性改为惰性消费后，同一清单解析出的启动入口是 `component.startup.main.MainActivity`。选择规则仍是「清单顺序里第一个已启用且声明 MAIN/LAUNCHER 的组件」，没有按包名分支。
+
+第二个启动失败来自导航栏颜色回退：`windowBackground` 指向 drawable 而非颜色时，`TypedArray.getColor()` 抛 `Resources$NotFoundException`，异常沿 `fitNavigationBar` 逃出 Activity 启动路径并终止客人。颜色探测现在把「不是 ColorStateList」视为没有主题色，继续回退到黑色；这是 `getColor` 对非颜色资源的正常拒绝，不是吞掉客人异常。
+
+清单缓存 schema 升至 5，旧缓存从原 APK 重建。catalog 安装产物是只读的，重建后的 `components.json` 原先无法写回磁盘，导致每次启动都重新解析整个 APK；写入前先恢复可写。
+
+`LauncherActivityTest` 增加自闭合 Activity 不吸收下一个启动过滤器的回归；`:android:engine-runtime:testDebugUnitTest --tests '*LauncherActivityTest*'` 与 `:app:assembleDebug` 通过。Android 16 真机覆盖安装后，启动该客人得到 `guest_activity_ready component=cn.soulapp.android.component.startup.main.MainActivity`，随后客人自行跳转 `RnContainerActivity`、`ChatNoticeActivity`、`H5Activity`、`LocationSquareActivity` 等组件，crash 缓冲区无新记录；catalog 的 `components.json` 已重写为 schema 5，`launchers` 首项为 MainActivity。
+
+仍未解决：`GuestStubActivity0..3` 没有声明 `configChanges`。启动期间发生旋转（该客人的 MainActivity 固定竖屏，设备当时横屏）会销毁 stub；`onDestroy` 释放租约并杀掉进程，系统用同一 generation 重新拉起 stub 时 `claim` 返回 `ERR|CONFLICT|[CONFLICT] 租约 generation 不匹配`，界面停在错误页。该路径出现在 00:45:34 的日志里，本次没有修改。
+
 ## 2026-10-27 · 配置存储、结果分发与网页会话隔离
 
 对照通用 Context 运行语义，修复了 FilePreferences 的独立陈旧副本、值类型丢失和监听器被忽略的问题。每个客人文件在进程内共用实例；编辑在内存中原子合并，磁盘写入串行排序，过时 apply 快照可合并跳过，commit 等待真实写入结果。集合与 getAll 返回副本，类型不匹配按 Android 语义抛出 ClassCastException。监听器在主线程回调；Activity 停止和销毁时等待待写任务。老 .prefs 文件保持历史读取转换，重新写入的键使用带类型的格式；旧文件已抹除的原始类型无法反推。语义依据 [SharedPreferences API](https://developer.android.com/reference/android/content/SharedPreferences) 与 [Android 16 SharedPreferencesImpl](https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/android16-release/core/java/android/app/SharedPreferencesImpl.java)。

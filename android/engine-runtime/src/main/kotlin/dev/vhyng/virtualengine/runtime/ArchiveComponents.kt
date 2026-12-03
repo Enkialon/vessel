@@ -21,7 +21,9 @@ import org.json.JSONObject
  */
 object ArchiveComponents {
     const val FILE_NAME = "components.json"
-    private const val SCHEMA = 4
+    // 5: rebuilt the launcher list so a self-closing activity can no longer absorb
+    // the next component's MAIN/LAUNCHER filter.
+    private const val SCHEMA = 5
     private val launchers = HashMap<String, Set<String>>()
     private val records = HashMap<String, JSONObject>()
 
@@ -106,7 +108,13 @@ object ArchiveComponents {
         val parsed = source.getPackageArchiveInfo(apk.path, flags)
             ?: throw EngineException(EngineErrorCode.INVALID_ARGUMENT, "无法解析 APK 清单")
         val names = runCatching { LauncherActivity.launcherNames(apk) }.getOrDefault(emptySet())
-        runCatching { write(parsed, names, stored) }
+        // The catalog marks install artifacts read-only, including a stale component
+        // cache. Rebuilt metadata still has to be persisted, or every launch reparses
+        // the whole APK.
+        runCatching {
+            if (stored.exists()) stored.setWritable(true)
+            write(parsed, names, stored)
+        }
         launchers[apk.path] = names
         return parsed
     }

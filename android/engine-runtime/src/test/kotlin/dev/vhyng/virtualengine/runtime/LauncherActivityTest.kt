@@ -48,6 +48,23 @@ class LauncherActivityTest {
     }
 
     @Test
+    fun selfClosingActivityDoesNotAbsorbTheNextLauncherFilter() {
+        val xml = """
+            <manifest package="org.example.guest"><application>
+              <activity android:name=".Increase" />
+              <activity android:name=".Main">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application></manifest>
+        """.trimIndent()
+        assertEquals("org.example.guest.Main", LauncherActivity.fromManifest(xml))
+        assertEquals(setOf("org.example.guest.Main"), LauncherActivity.launcherNamesFromManifest(xml))
+    }
+
+    @Test
     fun launcherIntentWinsOverTheFirstActivity() {
         val xml = """
             <manifest package="org.example.app">

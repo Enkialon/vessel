@@ -46,7 +46,11 @@ object LauncherActivity {
 
     private fun activityBlocks(xml: String): List<String> {
         val blocks = mutableListOf<String>()
-        val pattern = Regex("""<(activity-alias|activity)(?=[\s/>])[^>]*(?:/>|>[\s\S]*?</\1\s*>)""")
+        // The attributes must be consumed lazily. A greedy [^>]* eats the '/' of a
+        // self-closing <activity .../>, so the /> branch can never match and the
+        // following element's body (often including its MAIN/LAUNCHER filter) is
+        // folded into this block.
+        val pattern = Regex("""<(activity-alias|activity)(?=[\s/>])[^>]*?(?:/>|>[\s\S]*?</\1\s*>)""")
         pattern.findAll(xml).forEach { blocks += it.value }
         return blocks
     }
