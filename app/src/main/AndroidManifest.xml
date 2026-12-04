@@ -27,6 +27,8 @@
 
         <processes>
             <process android:process="${applicationId}" />
+            <!-- The debug manifest uses this process for the WebView probe. -->
+            <process android:process=":profileProbe" />
             <!-- Legacy guest native code may round tagged heap pointers when it
                  passes them through floating-point option parsers. Keep the
                  platform default for the host and scope compatibility to guests. -->
