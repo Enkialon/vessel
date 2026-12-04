@@ -25,6 +25,17 @@
         android:theme="@style/Theme.VirtualEngine"
         android:usesCleartextTraffic="true">
 
+        <processes>
+            <process android:process="${applicationId}" />
+            <!-- Legacy guest native code may round tagged heap pointers when it
+                 passes them through floating-point option parsers. Keep the
+                 platform default for the host and scope compatibility to guests. -->
+            <process android:process=":guest0" android:memtagMode="off" />
+            <process android:process=":guest1" android:memtagMode="off" />
+            <process android:process=":guest2" android:memtagMode="off" />
+            <process android:process=":guest3" android:memtagMode="off" />
+        </processes>
+
         <activity
             android:name=".SpaceHomeActivity"
             android:exported="true">
