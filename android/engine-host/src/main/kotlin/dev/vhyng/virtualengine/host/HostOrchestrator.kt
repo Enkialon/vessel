@@ -5,6 +5,7 @@ import android.net.Uri
 import dev.vhyng.virtualengine.host.session.GuestSessionCoordinator
 import dev.vhyng.virtualengine.api.AppHandle
 import dev.vhyng.virtualengine.api.EngineErrorCode
+import dev.vhyng.virtualengine.api.ErrorLog
 import dev.vhyng.virtualengine.api.EngineException
 import dev.vhyng.virtualengine.api.EngineIdentity
 import dev.vhyng.virtualengine.api.EngineJson
@@ -34,6 +35,7 @@ class HostOrchestrator internal constructor(
         AndroidApkSource(context.applicationContext),
     ) {
         GuestProcessMarkers.install(context)
+        ErrorLog.install(context)
         val root = File(context.applicationContext.filesDir, "virtual-engine")
         JniNativeGateway.open(root.absolutePath)
     }

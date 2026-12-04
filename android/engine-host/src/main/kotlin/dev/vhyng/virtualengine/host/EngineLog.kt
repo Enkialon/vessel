@@ -1,6 +1,7 @@
 package dev.vhyng.virtualengine.host
 
 import android.util.Log
+import dev.vhyng.virtualengine.api.ErrorLog
 
 object EngineLog {
     const val TAG = "VirtualEngine"
@@ -11,5 +12,6 @@ object EngineLog {
             "$key=$safe"
         }
         Log.i(TAG, if (body.isEmpty()) "event=$name" else "event=$name $body")
+        ErrorLog.record(name, fields)
     }
 }

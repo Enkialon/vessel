@@ -4,6 +4,7 @@ import android.os.Process
 import android.util.Log
 import dev.vhyng.virtualengine.api.EngineErrorCode
 import dev.vhyng.virtualengine.api.EngineException
+import dev.vhyng.virtualengine.api.ErrorLog
 import java.lang.reflect.InvocationTargetException
 
 /** Debug Logcat evidence from the bridge before a guest can catch or ignore a failure. */
@@ -51,6 +52,16 @@ object GuestBridgeLog {
             val result = if (code == EngineErrorCode.UNSUPPORTED) "unsupported" else "error"
             val signature = "$operation/$result/${cause.javaClass.name}/${code?.name}/${cause.stackTrace.firstOrNull()}"
             if (record(active, signature)) {
+                ErrorLog.record(
+                    "guest_bridge_failure",
+                    mapOf(
+                        "slot" to active.slot.toString(),
+                        "generation" to active.generation.toString(),
+                        "operation" to operation,
+                        "result" to result,
+                    ),
+                    cause,
+                )
                 Log.w(
                     TAG,
                     header(active, operation, result) +

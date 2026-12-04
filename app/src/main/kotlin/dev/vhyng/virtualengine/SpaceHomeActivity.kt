@@ -89,7 +89,6 @@ class SpaceHomeActivity : AppCompatActivity() {
         showLoading(true)
         lifecycleScope.launch {
             try {
-                GuestErrorLog.collect(applicationContext)
                 val listed = engine.listSpaces()
                 if (generation != loadGeneration) return@launch
                 spaces = listed

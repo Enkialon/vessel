@@ -11,6 +11,7 @@ import android.os.IBinder
 import android.os.Looper
 import dev.vhyng.virtualengine.api.EngineErrorCode
 import dev.vhyng.virtualengine.api.EngineException
+import dev.vhyng.virtualengine.api.ErrorLog
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
 
@@ -261,6 +262,11 @@ object GuestServices {
     }
 
     private fun logError(action: String, name: String, error: Throwable) {
+        ErrorLog.record(
+            "guest_service_denied",
+            mapOf("action" to action, "service" to name, "result" to "error"),
+            error,
+        )
         android.util.Log.e(
             TAG,
             "event=guest_service action=$action name=$name result=error " +

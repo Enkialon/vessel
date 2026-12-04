@@ -17,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
+import dev.vhyng.virtualengine.api.ErrorLog
 import dev.vhyng.virtualengine.host.EngineLog
 import dev.vhyng.virtualengine.runtime.GuestActivityBridge
 import dev.vhyng.virtualengine.runtime.GuestBridgeLog
@@ -39,6 +40,7 @@ open class GuestStubActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ErrorLog.install(this)
         instanceTag = GuestSessionClient.nextInstance()
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -128,6 +130,11 @@ open class GuestStubActivity : Activity() {
             }
         } catch (error: Throwable) {
             android.util.Log.e(EngineLog.TAG, "Guest startup failed", error)
+            ErrorLog.record(
+                "guest_startup_failed",
+                mapOf("slot" to slotOf(this).toString(), "generation" to generation.toString()),
+                error,
+            )
             if (GuestActivityBridge.processUnusable()) {
                 GuestSessionClient.abortStartup()
             } else {
