@@ -14,6 +14,7 @@
     <string name="action_delete_space">删除空间</string>
     <string name="action_open_app">打开应用</string>
     <string name="action_stop_app">停止运行</string>
+    <string name="action_runtime_options">运行兼容设置</string>
     <string name="guest_slots_full">最多同时运行 4 个应用。长按应用图标可停止一个。</string>
     <string name="guest_not_running">此应用当前未运行</string>
     <string name="guest_stop_failed">停止失败：%1$s</string>
@@ -50,6 +51,12 @@
     <string name="app_version">版本 %1$s</string>
     <string name="app_meta">版本 %1$s · %2$s</string>
     <string name="space_app_icon">应用图标</string>
+    <string name="runtime_options_title">运行兼容</string>
+    <string name="legacy_native_title">旧原生库兼容</string>
+    <string name="legacy_native_status">当前状态</string>
+    <string name="legacy_native_enabled">已开启，下次启动生效</string>
+    <string name="legacy_native_disabled">已关闭，下次启动生效</string>
+    <string name="legacy_native_description">适合旧播放器或旧 SDK 因指针精度丢失而闪退的情况。开启后，这个应用会使用关闭原生堆指针标记的兼容进程，减少原生内存错误检测能力。正在运行的会话不受影响。</string>
 
     <!-- About -->
     <string name="about_title">关于</string>

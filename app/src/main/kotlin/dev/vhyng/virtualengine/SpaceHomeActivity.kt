@@ -94,6 +94,14 @@ class SpaceHomeActivity : AppCompatActivity() {
                 spaces = listed
                 val current = selectedId?.takeIf { id -> listed.any { it.id == id } }
                     ?: listed.maxByOrNull { it.id }?.id
+                if (GuestRuntimeOptions.needsLegacyNativeDefaultsMigration(applicationContext)) {
+                    val installed = listed.map { space -> engine.listInstalled(space.id) }.flatten()
+                    if (generation != loadGeneration) return@launch
+                    GuestRuntimeOptions.migrateLegacyNativeDefaults(
+                        applicationContext,
+                        installed.map { app -> app.spaceId to app.packageName },
+                    )
+                }
                 selectedId = current
                 renderDrawer()
                 if (current == null) {
@@ -235,7 +243,17 @@ class SpaceHomeActivity : AppCompatActivity() {
             try {
                 val descriptor = engine.prepareLaunch(AppHandle(app.spaceId, app.packageName))
                 try {
-                    GuestTasks.open(this@SpaceHomeActivity, descriptor, app.iconPath, app.label ?: app.packageName)
+                    GuestTasks.open(
+                        this@SpaceHomeActivity,
+                        descriptor,
+                        app.iconPath,
+                        app.label ?: app.packageName,
+                        GuestRuntimeOptions.isLegacyNativeEnabled(
+                            applicationContext,
+                            app.spaceId,
+                            app.packageName,
+                        ),
+                    )
                 } catch (error: Throwable) {
                     engine.cancelLaunch(descriptor.slotId, descriptor.generation)
                     snack(getString(R.string.launch_failed, reason(error)))
@@ -292,6 +310,16 @@ class SpaceHomeActivity : AppCompatActivity() {
                     snack(getString(R.string.guest_stop_failed, reason(error)))
                 }
             }
+        }
+        sheet.runtimeOptionsAction.setOnClickListener {
+            dialog.dismiss()
+            startActivity(
+                Intent(this, GuestRuntimeOptionsActivity::class.java)
+                    .putExtra(GuestRuntimeOptionsActivity.EXTRA_SPACE_ID, app.spaceId)
+                    .putExtra(GuestRuntimeOptionsActivity.EXTRA_PACKAGE_NAME, app.packageName)
+                    .putExtra(GuestRuntimeOptionsActivity.EXTRA_LABEL, app.label)
+                    .putExtra(GuestRuntimeOptionsActivity.EXTRA_ICON, app.iconPath),
+            )
         }
         sheet.uninstallAppAction.setOnClickListener {
             dialog.dismiss()

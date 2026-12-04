@@ -24,5 +24,25 @@
             android:exported="false"
             android:process=":guest3"
             android:taskAffinity="${applicationId}.guest3" />
+        <activity
+            android:name=".stub.GuestStubActivityLegacy0"
+            android:exported="false"
+            android:process=":guestLegacy0"
+            android:taskAffinity="${applicationId}.guestLegacy0" />
+        <activity
+            android:name=".stub.GuestStubActivityLegacy1"
+            android:exported="false"
+            android:process=":guestLegacy1"
+            android:taskAffinity="${applicationId}.guestLegacy1" />
+        <activity
+            android:name=".stub.GuestStubActivityLegacy2"
+            android:exported="false"
+            android:process=":guestLegacy2"
+            android:taskAffinity="${applicationId}.guestLegacy2" />
+        <activity
+            android:name=".stub.GuestStubActivityLegacy3"
+            android:exported="false"
+            android:process=":guestLegacy3"
+            android:taskAffinity="${applicationId}.guestLegacy3" />
     </application>
 </manifest>

@@ -328,12 +328,20 @@ class GuestStubActivity0 : GuestStubActivity()
 class GuestStubActivity1 : GuestStubActivity()
 class GuestStubActivity2 : GuestStubActivity()
 class GuestStubActivity3 : GuestStubActivity()
+class GuestStubActivityLegacy0 : GuestStubActivity()
+class GuestStubActivityLegacy1 : GuestStubActivity()
+class GuestStubActivityLegacy2 : GuestStubActivity()
+class GuestStubActivityLegacy3 : GuestStubActivity()
 
 internal fun slotOf(activity: Activity): Int = when (activity) {
     is GuestStubActivity0 -> 0
     is GuestStubActivity1 -> 1
     is GuestStubActivity2 -> 2
     is GuestStubActivity3 -> 3
+    is GuestStubActivityLegacy0 -> 0
+    is GuestStubActivityLegacy1 -> 1
+    is GuestStubActivityLegacy2 -> 2
+    is GuestStubActivityLegacy3 -> 3
     else -> -1
 }
 

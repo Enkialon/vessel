@@ -122,6 +122,21 @@
         android:textColor="?attr/colorOnSurface"
         android:textSize="15sp" />
 
+    <TextView
+        android:id="@+id/runtimeOptionsAction"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="?attr/selectableItemBackground"
+        android:clickable="true"
+        android:focusable="true"
+        android:paddingStart="64dp"
+        android:paddingTop="16dp"
+        android:paddingEnd="24dp"
+        android:paddingBottom="16dp"
+        android:text="@string/action_runtime_options"
+        android:textColor="?attr/colorOnSurface"
+        android:textSize="15sp" />
+
     <LinearLayout
         android:id="@+id/uninstallAppAction"
         android:layout_width="match_parent"

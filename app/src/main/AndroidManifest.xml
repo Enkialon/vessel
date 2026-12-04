@@ -29,13 +29,16 @@
             <process android:process="${applicationId}" />
             <!-- The debug manifest uses this process for the WebView probe. -->
             <process android:process=":profileProbe" />
-            <!-- Legacy guest native code may round tagged heap pointers when it
-                 passes them through floating-point option parsers. Keep the
-                 platform default for the host and scope compatibility to guests. -->
-            <process android:process=":guest0" android:memtagMode="off" />
-            <process android:process=":guest1" android:memtagMode="off" />
-            <process android:process=":guest2" android:memtagMode="off" />
-            <process android:process=":guest3" android:memtagMode="off" />
+            <process android:process=":guest0" />
+            <process android:process=":guest1" />
+            <process android:process=":guest2" />
+            <process android:process=":guest3" />
+            <!-- Selected per imported app for old native code that loses pointer
+                 precision when converting addresses through floating point. -->
+            <process android:process=":guestLegacy0" android:memtagMode="off" />
+            <process android:process=":guestLegacy1" android:memtagMode="off" />
+            <process android:process=":guestLegacy2" android:memtagMode="off" />
+            <process android:process=":guestLegacy3" android:memtagMode="off" />
         </processes>
 
         <activity
@@ -51,6 +54,11 @@
             android:name=".AboutActivity"
             android:exported="false"
             android:label="@string/about_title" />
+
+        <activity
+            android:name=".GuestRuntimeOptionsActivity"
+            android:exported="false"
+            android:label="@string/runtime_options_title" />
 
         <!-- Developer console: no launcher filter and no in-app entry. Launch it with
              `adb shell am start -n dev.vhyng.virtualengine/.MainActivity` when needed. -->
