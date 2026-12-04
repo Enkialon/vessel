@@ -218,12 +218,15 @@ object GuestActivityBridge {
             externalRoot = GuestExternalStorage.root(host.getExternalFilesDir(null), File(payload.dataDir)),
             guestPackageManager = GuestPackageMetadata.create(host.packageManager, payload),
         )
+        val processName = activityInfo.processName ?: info.processName ?: payload.packageName
+        startupStage("pending_intent_bridge") {
+            GuestPendingIntentBridge.install(data, archive, host.packageName, processName)
+        }
         val instrumentation = FrameworkAccess.field<Instrumentation>(host, "mInstrumentation")
         data.activityIntentRouter = { route(host, archive, payload, it) }
         // Application.getProcessName() reads this binding, not the Linux process name.
         // Expose the manifest process to guest code before its Application is created.
         // The actual OS process, UID and system-service attribution remain the host's.
-        val processName = activityInfo.processName ?: info.processName ?: payload.packageName
         startupStage("process_name") {
             val binding = FrameworkAccess.field<Any>(thread, "mBoundApplication")
             FrameworkAccess.setField(binding, "processName", processName)

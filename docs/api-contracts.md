@@ -110,6 +110,8 @@ Debug 构建在 Logcat 的 `VirtualEngine` 标签下记录 `event=guest_bridge`�
 
 客人进程持有会话绑定。已启动的 Service 让会话保持存活，最后一个 Service 销毁且没有界面挂载时，通过该绑定通知宿主并结束空闲会话。绑定 Service、前台 Service、跨客人进程 Service、静态广播和闹钟仍未桥接，继续返回 `UNSUPPORTED`。
 
+通过 `PendingIntent.getBroadcast` 创建的客人广播令牌，只支持当前 APK 声明且启用的显式同进程 BroadcastReceiver，且每个令牌只含一个 Intent。系统持有宿主 UID 创建的代理令牌；原始客人 Intent 和分发映射保留在客人进程内，不将虚拟包名作为系统调用身份。映射随客人进程结束而失效，因此不能用于冷启动投递。隐式、跨进程和多 Intent 广播 PendingIntent 仍为 `UNSUPPORTED`。
+
 清单入口由结构化 XML 解析决定：只有同一个 `<intent-filter>` 同时声明 `MAIN` 和 `LAUNCHER` 才算启动器；组件声明顺序决定优先级；`activity-alias` 返回它的 `targetActivity`。没有启动过滤器时保留历史回退：取第一个启用组件。解析结果写入 `components.json`，缓存 schema 变化或文件损坏时从原 APK 重建，并以原子替换发布。
 
 槽状态机有 4 个槽，状态是 `FREE/RESERVED/STARTING/ACTIVE/STOPPING/DEAD/FAILED`。启动恢复把仍占用的槽降为未确认的 `DEAD`。中断的 `STAGING` 在打开注册表时变成 `FAILED`，不会被提升成已安装。

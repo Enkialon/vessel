@@ -19,8 +19,10 @@
 | 同进程 Provider / 内容观察者 | 客人 Application 与本地 transport | 有限实现 | Provider 在 Application.onCreate 之前初始化；本地观察者与系统观察者分别处理。跨客人进程与向系统发布虚拟 Provider 不支持 |
 | SharedPreferences | 按客人文件共享实例、类型化存储与原子写入 | 进程内已实现 | 类型、集合隔离、编辑事务、apply/commit 顺序、主线程监听、生命周期待写处理、真实写入失败已过真机测试。旧格式丢失的类型只能保留历史读取转换；不提供跨进程共享保证 |
 | WebView 数据目录 | 公共 setDataDirectorySuffix API | 按客人数据目录隔离 | 真机验证同一进程名重启复用时，各空间 Cookie 独立且各自持久化。首次改用独立目录需要重建网页会话；旧槽位目录不迁入，卸载时清理宿主下的 WebView 目录仍待补齐 |
-| 通知渠道与分组 | 真实宿主身份与客人命名空间 | 有限实现 | 创建、查询、删除和真实通知权限查询已过真机隔离测试；发布通知的资源与 PendingIntent 桥接仍未实现 |
-| 静态广播 / Alarm | `ComponentGateway` 与真实系统调用 | 未桥接 | Gateway 返回 UNSUPPORTED；普通 Context 转发系统时，未注册的客人组件不能启动。动态广播仍依赖真实系统权限与宿主 SDK 约束 |
+| 通知渠道与分组 | 真实宿主身份与客人命名空间 | 有限实现 | 创建、查询、删除和真实通知权限查询已过真机隔离测试；通知发布与通知资源桥接仍未实现 |
+| 广播 PendingIntent | 宿主拥有的系统令牌与客人进程内路由 | 有限实现 | 显式、已启用、同进程、单 Intent 的客人 BroadcastReceiver 仅在当前会话进程存活期间可投递；跨进程、隐式、多 Intent、冷启动投递未桥接 |
+| 桌面快捷方式 | 客人 Context 内的 `ShortcutManager` | 有限实现 | 客人没有系统桌面快捷方式，查询为空、清理无效果、发布与固定请求失败；宿主快捷方式不经过此代理 |
+| 直接广播 / Alarm | `ComponentGateway` 与真实系统调用 | 未桥接 | 静态广播和 Alarm 返回 UNSUPPORTED；普通 Context 转发系统时，未注册的客人组件不能启动。动态广播仍依赖真实系统权限与宿主 SDK 约束 |
 | 四槽并发 | 状态机 | 已实现 | 第五个 reserve 是 `CONFLICT`。没有做长时间 FD / 内存剖面 |
 | `SYSTEM_PROFILE` | 系统用户真实安装 | `RESERVED` | v1 不实现 |
 | 进程内桥接 | Context 包装与受限反射 | 有限实现 | 不包含 native 文件重定向；不伪造权限、签名、安装来源或系统安装身份 |

@@ -85,13 +85,17 @@ internal object GuestContentObservers {
                         // A virtual install has no system sync adapters. The host does not hold
                         // WRITE_SYNC_SETTINGS, so forwarding these calls throws SecurityException
                         // on guest worker threads. Report the virtual state instead.
-                        "setIsSyncable", "setSyncAutomatically", "addPeriodicSync",
+                        "setIsSyncable", "setIsSyncableAsUser",
+                        "setSyncAutomatically", "setSyncAutomaticallyAsUser", "addPeriodicSync",
                         "removePeriodicSync", "requestSync", "cancelSync",
-                        "setMasterSyncAutomatically", "getSyncStatus" -> syncFallback(method.name, null)
-                        "getIsSyncable" -> syncFallback(method.name, 0)
-                        "getSyncAutomatically", "isSyncActive", "isSyncPending",
-                        "getMasterSyncAutomatically" -> syncFallback(method.name, false)
-                        "getPeriodicSyncs", "getCurrentSyncs", "getCurrentSyncsAsUser" ->
+                        "setMasterSyncAutomatically", "setMasterSyncAutomaticallyAsUser",
+                        "getSyncStatus", "getSyncStatusAsUser" -> syncFallback(method.name, null)
+                        "getIsSyncable", "getIsSyncableAsUser" -> syncFallback(method.name, 0)
+                        "getSyncAutomatically", "getSyncAutomaticallyAsUser",
+                        "isSyncActive", "isSyncPending", "getMasterSyncAutomatically",
+                        "getMasterSyncAutomaticallyAsUser" -> syncFallback(method.name, false)
+                        "getPeriodicSyncs", "getPeriodicSyncsAsUser",
+                        "getCurrentSyncs", "getCurrentSyncsAsUser" ->
                             syncFallback(method.name, emptyList<Any>())
                         else -> forward { method.invoke(real, *args) }
                     }

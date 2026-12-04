@@ -41,6 +41,7 @@ internal object GuestActivityServices {
     private class ExitHistory(private val real: Any) : java.lang.reflect.InvocationHandler {
         override fun invoke(proxy: Any, method: Method, raw: Array<out Any>?): Any? {
             val args = patchReceiverFlags(method, Array<Any?>(raw?.size ?: 0) { raw!![it] })
+            GuestPendingIntentBridge.rewrite(method, args)
             if (method.name == "getHistoricalProcessExitReasons") {
                 return try {
                     method.invoke(real, *args)

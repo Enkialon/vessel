@@ -37,6 +37,7 @@ class GuestContext(
     var guestApplication: Context? = null
     internal var activityIntentRouter: ((Intent) -> Intent)? = null
     private var appWidgets: AppWidgetManager? = null
+    private val shortcuts by lazy { GuestShortcuts.create(this) }
     private val autofillServiceName = base.getSystemServiceName(AutofillManager::class.java)
     private val autofillManager by lazy {
         GuestBridgeLog.observe("autofill.getSystemService") {
@@ -62,6 +63,7 @@ class GuestContext(
 
     override fun getSystemService(name: String): Any? = when (name) {
         Context.APPWIDGET_SERVICE -> guestAppWidgetManager()
+        Context.SHORTCUT_SERVICE -> shortcuts
         autofillServiceName -> autofillManager
         else -> super.getSystemService(name)
     }

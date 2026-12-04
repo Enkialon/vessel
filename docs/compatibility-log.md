@@ -1,5 +1,11 @@
 # 兼容性日志
 
+## 2026-12-04 · 客人广播 PendingIntent
+
+Android 校验 `IActivityManager.getIntentSender*` 的创建包名必须属于调用 UID。客人进程使用宿主 UID，因此直接用虚拟包名创建广播 PendingIntent 会抛 `SecurityException`。现在只对当前客人清单中已启用、显式、同进程的单个 BroadcastReceiver 做宿主令牌代理：系统令牌由宿主真实 UID 持有，原客人 Intent 留在客人进程，私有动态接收器收到发送后再调用客人接收器。同步设置的 `AsUser` 调用也接入现有虚拟同步回退，不请求或伪造 `WRITE_SYNC_SETTINGS`。
+
+限制仍然明确：代理映射只在当前客人进程存活期间有效；跨进程、隐式、多 Intent 的客人广播 PendingIntent，冷启动后的接收投递和通知发布仍未桥接。Android 16 真机启动 Soul 后，客人主 Activity 成功挂载且进程继续运行；本轮未观察到新的 PendingIntent 或同步设置致命异常。具体 PendingIntent 投递路径尚未在真机触发验收。
+
 ## 2026-12-04 · 会话页跳转与输入焦点
 
 在小米 23116PN5BC、Android 16 上从聊天列表点击会话行。修复前，两个客人组件共用的宿主 stub 被 `SINGLE_TOP` 错误复用。成功创建会话页后，系统 Autofill 又因客人组件未注册而导致主线程等待 5 秒。加载窗口的 `NOT_FOCUSABLE` 也曾残留在新窗口上。
