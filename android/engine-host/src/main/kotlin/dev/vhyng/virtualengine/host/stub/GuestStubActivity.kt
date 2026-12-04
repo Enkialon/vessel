@@ -1,6 +1,7 @@
 package dev.vhyng.virtualengine.host.stub
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.Application
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -54,6 +55,11 @@ open class GuestStubActivity : Activity() {
         if (slot < 0 || requested != slot) {
             show("槽位和进程不一致。slot=$slot extra=$requested")
             return
+        }
+        if (isTaskRoot) {
+            intent.getStringExtra(EXTRA_LABEL)?.takeIf(String::isNotBlank)?.let { label ->
+                setTaskDescription(ActivityManager.TaskDescription.Builder().setLabel(label).build())
+            }
         }
         showLaunchSplash()
         if (!GuestSessionClient.attach(this, slot, generation, instanceTag, ::showPayload)) {

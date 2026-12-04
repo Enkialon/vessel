@@ -293,6 +293,9 @@ object GuestActivityBridge {
             throw EngineException(EngineErrorCode.UNSUPPORTED, "跨客人进程的 Activity 跳转尚未实现")
         }
         return Intent(intent).apply {
+            // The slot owns one task. Guest document flags must not create another
+            // task backed by the same manifest stub and session.
+            flags = flags and (Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK).inv()
             // Android sees the same manifest stub for every Activity in the slot.
             // Its SINGLE_TOP check is valid only if the logical guest target also matches.
             if (flags and Intent.FLAG_ACTIVITY_SINGLE_TOP != 0 && resumedActivity?.component != component) {

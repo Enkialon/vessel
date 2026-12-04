@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!--
-      M0 进程池。这些组件只证明宿主能启动预声明进程，不加载第三方 APK。
-    -->
     <application>
         <service
             android:name=".session.GuestSessionService"
@@ -10,18 +7,22 @@
         <activity
             android:name=".stub.GuestStubActivity0"
             android:exported="false"
-            android:process=":guest0" />
+            android:process=":guest0"
+            android:taskAffinity="${applicationId}.guest0" />
         <activity
             android:name=".stub.GuestStubActivity1"
             android:exported="false"
-            android:process=":guest1" />
+            android:process=":guest1"
+            android:taskAffinity="${applicationId}.guest1" />
         <activity
             android:name=".stub.GuestStubActivity2"
             android:exported="false"
-            android:process=":guest2" />
+            android:process=":guest2"
+            android:taskAffinity="${applicationId}.guest2" />
         <activity
             android:name=".stub.GuestStubActivity3"
             android:exported="false"
-            android:process=":guest3" />
+            android:process=":guest3"
+            android:taskAffinity="${applicationId}.guest3" />
     </application>
 </manifest>

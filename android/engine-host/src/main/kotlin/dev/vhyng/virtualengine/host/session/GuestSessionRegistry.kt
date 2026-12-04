@@ -94,6 +94,12 @@ internal class GuestSessionRegistry(
         return true
     }
 
+    /** Give the launcher time to mount a new Activity before the idle sweep. */
+    @Synchronized
+    fun reserveReopen(session: Session) {
+        session.stopAt = clock() + handoverMs
+    }
+
     /**
      * Tracks started Services and other components that keep the guest process alive.
      * Starting one cancels a pending stop; stopping the last one starts the handover
@@ -172,7 +178,7 @@ internal class GuestSessionRegistry(
     fun sessionForSlot(slotId: Int): Session? = sessions[slotId]
 
     @Synchronized
-    fun hasPendingStop(): Boolean = sessions.values.any { it.stopAt != null }
+    fun hasPendingStop(): Boolean = sessions.values.any { !it.hasComponents && it.stopAt != null }
 
     companion object {
         /** Rotation and guest Activity-to-Activity navigation normally complete well inside this. */

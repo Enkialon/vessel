@@ -13,6 +13,10 @@
     <string name="action_create_space">新建空间</string>
     <string name="action_delete_space">删除空间</string>
     <string name="action_open_app">打开应用</string>
+    <string name="action_stop_app">停止运行</string>
+    <string name="guest_slots_full">最多同时运行 4 个应用。长按应用图标可停止一个。</string>
+    <string name="guest_not_running">此应用当前未运行</string>
+    <string name="guest_stop_failed">停止失败：%1$s</string>
     <string name="action_uninstall_app">卸载应用</string>
     <string name="menu_about">关于</string>
 

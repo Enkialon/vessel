@@ -169,15 +169,8 @@ class MainActivity : AppCompatActivity() {
         }
         val app = installed.lastOrNull { it.packageName == packageName }
         val descriptor = engine.prepareLaunch(AppHandle(spaceId, packageName))
-        val activity = stubClass(descriptor.slotId)
         return try {
-            stubLauncher.launch(
-                Intent(this, activity)
-                    .putExtra(GuestStubActivity.EXTRA_SLOT, descriptor.slotId)
-                    .putExtra(GuestStubActivity.EXTRA_GENERATION, descriptor.generation)
-                    .putExtra(GuestStubActivity.EXTRA_ICON, app?.iconPath)
-                    .putExtra(GuestStubActivity.EXTRA_LABEL, app?.label ?: packageName),
-            )
+            GuestTasks.open(this, descriptor, app?.iconPath, app?.label ?: packageName)
             "已交给 slot=${descriptor.slotId}\n$packageName"
         } catch (error: Throwable) {
             engine.cancelLaunch(descriptor.slotId, descriptor.generation)

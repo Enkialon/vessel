@@ -17,6 +17,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import dev.vhyng.virtualengine.api.AppHandle
+import dev.vhyng.virtualengine.api.EngineErrorCode
 import dev.vhyng.virtualengine.api.EngineException
 import dev.vhyng.virtualengine.api.InstalledApp
 import dev.vhyng.virtualengine.api.VirtualSpace
@@ -24,11 +25,6 @@ import dev.vhyng.virtualengine.databinding.ActivitySpaceHomeBinding
 import dev.vhyng.virtualengine.databinding.ItemSpaceRowBinding
 import dev.vhyng.virtualengine.databinding.SheetAppActionsBinding
 import dev.vhyng.virtualengine.host.HostOrchestrator
-import dev.vhyng.virtualengine.host.stub.GuestStubActivity
-import dev.vhyng.virtualengine.host.stub.GuestStubActivity0
-import dev.vhyng.virtualengine.host.stub.GuestStubActivity1
-import dev.vhyng.virtualengine.host.stub.GuestStubActivity2
-import dev.vhyng.virtualengine.host.stub.GuestStubActivity3
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -238,15 +234,8 @@ class SpaceHomeActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 val descriptor = engine.prepareLaunch(AppHandle(app.spaceId, app.packageName))
-                val activity = stubClass(descriptor.slotId)
                 try {
-                    startActivity(
-                        Intent(this@SpaceHomeActivity, activity)
-                            .putExtra(GuestStubActivity.EXTRA_SLOT, descriptor.slotId)
-                            .putExtra(GuestStubActivity.EXTRA_GENERATION, descriptor.generation)
-                            .putExtra(GuestStubActivity.EXTRA_ICON, app.iconPath)
-                            .putExtra(GuestStubActivity.EXTRA_LABEL, app.label ?: app.packageName),
-                    )
+                    GuestTasks.open(this@SpaceHomeActivity, descriptor, app.iconPath, app.label ?: app.packageName)
                 } catch (error: Throwable) {
                     engine.cancelLaunch(descriptor.slotId, descriptor.generation)
                     snack(getString(R.string.launch_failed, reason(error)))
@@ -254,7 +243,11 @@ class SpaceHomeActivity : AppCompatActivity() {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: EngineException) {
-                snack(getString(R.string.launch_failed, reason(error)))
+                if (error.code == EngineErrorCode.CONFLICT && error.message?.contains("no free slot") == true) {
+                    snack(getString(R.string.guest_slots_full))
+                } else {
+                    snack(getString(R.string.launch_failed, reason(error)))
+                }
             } finally {
                 launching = false
             }
@@ -284,6 +277,21 @@ class SpaceHomeActivity : AppCompatActivity() {
         sheet.openAppAction.setOnClickListener {
             dialog.dismiss()
             launch(app)
+        }
+        sheet.stopAppAction.setOnClickListener {
+            dialog.dismiss()
+            lifecycleScope.launch {
+                try {
+                    val launch = engine.stopGuest(AppHandle(app.spaceId, app.packageName))
+                    if (launch == null) {
+                        snack(getString(R.string.guest_not_running))
+                    } else {
+                        GuestTasks.remove(this@SpaceHomeActivity, launch)
+                    }
+                } catch (error: EngineException) {
+                    snack(getString(R.string.guest_stop_failed, reason(error)))
+                }
+            }
         }
         sheet.uninstallAppAction.setOnClickListener {
             dialog.dismiss()
@@ -415,14 +423,6 @@ class SpaceHomeActivity : AppCompatActivity() {
 
     private fun reason(error: Throwable): String =
         error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
-
-    private fun stubClass(slotId: Int): Class<out GuestStubActivity> = when (slotId) {
-        0 -> GuestStubActivity0::class.java
-        1 -> GuestStubActivity1::class.java
-        2 -> GuestStubActivity2::class.java
-        3 -> GuestStubActivity3::class.java
-        else -> throw IllegalArgumentException("slot $slotId")
-    }
 
     private fun decodeIcon(path: String): Bitmap? {
         val file = File(path)

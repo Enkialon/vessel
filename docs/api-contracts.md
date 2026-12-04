@@ -101,6 +101,8 @@ Debug 构建在 Logcat 的 `VirtualEngine` 标签下记录 `event=guest_bridge`�
 
 ## 客人组件
 
+宿主为四个槽位分别启动独立的 Android 任务。系统最近任务可以切换客人和 Box，普通返回仍按客人页面栈处理。再次启动同一空间里的同一客人时，宿主只复用仍存活、已就绪且未停止的会话，并核对任务的槽位和 generation。有页面栈时将原任务带回前台，页面栈已结束时在原会话重新挂载入口。重新挂载期间保留交接窗口，避免空闲回收与启动交错。应用菜单中的「停止运行」结束会话，槽位在确认进程死亡后释放。
+
 同一客人进程内的显式 Service 由 `GuestServices` 管理：`onCreate`、重复 `startService` 各一次 `onStartCommand`、`stopService`/`stopSelf`/`stopSelfResult` 到 `onDestroy`，全部在主线程执行。只在以下条件全部满足时启动：
 
 - Intent 带显式组件，包名是当前客人包名；

@@ -115,9 +115,12 @@ class HostOrchestrator internal constructor(
 
     override suspend fun prepareLaunch(handle: AppHandle): LaunchDescriptor =
         nativeCall("prepare_launch") {
-            releaseAbsentGuests()
-            EngineJson.decodeLaunch(native.prepareLaunch(handle.spaceId, handle.packageName)).also {
-                if (apks != null) GuestSessionCoordinator.watchStartup(this, it.slotId, it.generation)
+            GuestSessionCoordinator.withSessionLock {
+                releaseAbsentGuests()
+                val running = if (apks != null) GuestSessionCoordinator.reopen(handle) else null
+                running ?: EngineJson.decodeLaunch(native.prepareLaunch(handle.spaceId, handle.packageName)).also {
+                    if (apks != null) GuestSessionCoordinator.watchStartup(this, it)
+                }
             }
         }
 
@@ -142,6 +145,9 @@ class HostOrchestrator internal constructor(
     fun cancelLaunch(slotId: Int, generation: Long) {
         native.cancelBeforeStart(slotId, generation)
     }
+
+    suspend fun stopGuest(handle: AppHandle): LaunchDescriptor? =
+        nativeCall("stop_guest") { GuestSessionCoordinator.stopGuest(handle) }
 
     override suspend fun releaseLease(slotId: Int, generation: Long): Boolean =
         nativeCall("release_lease") { native.releaseLease(slotId, generation) }

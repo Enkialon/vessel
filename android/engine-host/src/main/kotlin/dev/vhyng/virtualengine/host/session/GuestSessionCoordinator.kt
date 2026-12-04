@@ -6,7 +6,9 @@ import android.os.Binder
 import android.os.IBinder
 import android.os.Process
 import android.os.SystemClock
+import dev.vhyng.virtualengine.api.AppHandle
 import dev.vhyng.virtualengine.api.EngineErrorCode
+import dev.vhyng.virtualengine.api.LaunchDescriptor
 import dev.vhyng.virtualengine.host.EngineLog
 import dev.vhyng.virtualengine.host.GuestProcesses
 import dev.vhyng.virtualengine.host.GuestProcessMarkers
@@ -36,6 +38,7 @@ internal object GuestSessionCoordinator {
 
     private val lock = Any()
     private val registry = GuestSessionRegistry()
+    private val launches = mutableMapOf<Int, LaunchDescriptor>()
     private val scheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "guest-session-sweep").apply { isDaemon = true }
     }
@@ -54,7 +57,38 @@ internal object GuestSessionCoordinator {
 
     fun <T> withSessionLock(action: () -> T): T = synchronized(lock, action)
 
-    fun watchStartup(engine: HostOrchestrator, slotId: Int, generation: Long) {
+    fun reopen(handle: AppHandle): LaunchDescriptor? = synchronized(lock) {
+        launches.values.firstOrNull { launch ->
+            if (launch.spaceId != handle.spaceId || launch.packageName != handle.packageName) {
+                return@firstOrNull false
+            }
+            val session = registry.sessionForSlot(launch.slotId) ?: return@firstOrNull false
+            if (session.generation != launch.generation || !session.ready || session.stopping ||
+                GuestProcesses.startTimeOf(session.pid) != session.startTime
+            ) {
+                return@firstOrNull false
+            }
+            if (!session.isMounted) {
+                registry.reserveReopen(session)
+                armSweep()
+            }
+            log("session_reopen", session.slotId, session.generation, session.pid)
+            true
+        }
+    }
+
+    fun stopGuest(handle: AppHandle): LaunchDescriptor? = synchronized(lock) {
+        val launch = launches.values.firstOrNull {
+            it.spaceId == handle.spaceId && it.packageName == handle.packageName
+        } ?: return@synchronized null
+        val session = registry.sessionForSlot(launch.slotId) ?: return@synchronized null
+        if (session.generation == launch.generation && stop(session)) launch else null
+    }
+
+    fun watchStartup(engine: HostOrchestrator, launch: LaunchDescriptor) {
+        val slotId = launch.slotId
+        val generation = launch.generation
+        synchronized(lock) { launches[slotId] = launch }
         val deadline = SystemClock.uptimeMillis() + STARTUP_WATCH_MS
         fun check() {
             synchronized(lock) {
@@ -183,6 +217,7 @@ internal object GuestSessionCoordinator {
                 return
             }
             registry.remove(slotId, generation, pid)
+            if (launches[slotId]?.generation == generation) launches.remove(slotId)
             GuestProcesses.forget(slotId, generation, pid)
             GuestProcessMarkers.clear(slotId, generation, pid)
             log("session_death", slotId, generation, pid, "source" to source)
