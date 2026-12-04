@@ -110,47 +110,62 @@ internal object GuestPendingIntentBridge {
         receiverRegistered = true
     }
 
-    /** Rewrites only explicit broadcasts to this guest's declared receivers. */
-    fun rewrite(method: Method, args: Array<Any?>) {
-        val call = session ?: return
-        if (method.name != "getIntentSender" && method.name != "getIntentSenderWithFeature") return
-        if ((args.getOrNull(0) as? Int) != BROADCAST_SENDER) return
+    /**
+     * Rewrites only explicit broadcasts to this guest's declared receivers.
+     *
+     * @return true when the caller must return null without touching the system.
+     */
+    fun rewrite(method: Method, args: Array<Any?>): Boolean {
+        val call = session ?: return false
+        if (method.name != "getIntentSender" && method.name != "getIntentSenderWithFeature") return false
+        if ((args.getOrNull(0) as? Int) != BROADCAST_SENDER) return false
 
         val intentIndex = method.parameterTypes.indexOfFirst { it.isArray && Intent::class.java.isAssignableFrom(it.componentType) }
-        if (intentIndex < 0) return
-        val rawIntents = args.getOrNull(intentIndex) as? Array<*> ?: return
-        val guestIntent = rawIntents.lastOrNull() as? Intent ?: return
-        val component = guestIntent.component ?: return
-        if (component.packageName != call.guestPackage) return
+        if (intentIndex < 0) return false
+        val rawIntents = args.getOrNull(intentIndex) as? Array<*> ?: return false
+        val guestIntent = rawIntents.lastOrNull() as? Intent ?: return false
+        val component = guestIntent.component ?: return false
+        if (component.packageName != call.guestPackage) return false
 
         val info = call.archive.receivers.orEmpty().firstOrNull { it.name == component.className }
-            ?: GuestBridgeLog.unsupported(
-                "pending_intent.broadcast", "客人清单没有声明 BroadcastReceiver ${component.className}",
+        if (info == null) {
+            GuestBridgeLog.fallback(
+                "pending_intent.broadcast",
+                "客人清单没有声明 BroadcastReceiver ${component.className}",
+                Unit,
             )
+            return true
+        }
         if (!GuestComponentSettings.enabled(info.name, info.enabled)) {
-            GuestBridgeLog.unsupported("pending_intent.broadcast", "客人 BroadcastReceiver 已禁用：${info.name}")
+            GuestBridgeLog.fallback("pending_intent.broadcast", "客人 BroadcastReceiver 已禁用：${info.name}", Unit)
+            return true
         }
         val receiverProcess = info.processName ?: call.guestPackage
         if (receiverProcess != call.processName) {
-            GuestBridgeLog.unsupported("pending_intent.broadcast", "跨客人进程的 BroadcastReceiver 尚未实现")
+            GuestBridgeLog.fallback("pending_intent.broadcast", "跨客人进程的 BroadcastReceiver 尚未实现", Unit)
+            return true
         }
         if (rawIntents.size != 1) {
-            GuestBridgeLog.unsupported("pending_intent.broadcast", "多 Intent PendingIntent 尚未实现")
+            GuestBridgeLog.fallback("pending_intent.broadcast", "多 Intent PendingIntent 尚未实现", Unit)
+            return true
         }
 
         val requestCodeIndex = if (method.name == "getIntentSenderWithFeature") 5 else 4
         val flagsIndex = if (method.name == "getIntentSenderWithFeature") 8 else 7
         val requestCode = args.getOrNull(requestCodeIndex) as? Int
-            ?: GuestBridgeLog.unsupported("pending_intent.broadcast", "系统 PendingIntent 参数格式不受支持")
         val flags = args.getOrNull(flagsIndex) as? Int
-            ?: GuestBridgeLog.unsupported("pending_intent.broadcast", "系统 PendingIntent 参数格式不受支持")
+        if (requestCode == null || flags == null) {
+            GuestBridgeLog.fallback("pending_intent.broadcast", "系统 PendingIntent 参数格式不受支持", Unit)
+            return true
+        }
 
         val id = identity(call.guestPackage, component.className, requestCode, guestIntent)
         val noCreate = flags and 0x2000_0000 != 0
         if (noCreate && !targets.containsKey(id)) {
-            // There is no live guest-side target to receive this token. Returning a
-            // system PendingIntent here would claim support while dropping its send.
-            GuestBridgeLog.unsupported("pending_intent.broadcast", "PendingIntent 目标已不在当前客人会话中")
+            // FLAG_NO_CREATE asks for an existing token or null. Throwing here escapes
+            // through a reflective proxy and kills the guest process.
+            GuestBridgeLog.fallback("pending_intent.broadcast", "PendingIntent 目标已不在当前客人会话中", Unit)
+            return true
         }
         targets[id] = Target(Intent(guestIntent), component.className, receiverProcess)
 
@@ -175,6 +190,7 @@ internal object GuestPendingIntentBridge {
         args[1] = call.hostPackage
         // Guest UID and package attribution are never sent to system_server. The OS
         // token belongs to the real host UID; only the opaque proxy action is exposed.
+        return false
     }
 
     private fun identity(packageName: String, receiver: String, requestCode: Int, intent: Intent): String {

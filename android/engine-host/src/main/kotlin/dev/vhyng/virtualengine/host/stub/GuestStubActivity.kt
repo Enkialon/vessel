@@ -33,12 +33,13 @@ open class GuestStubActivity : Activity() {
     private var instanceTag = 0
     private lateinit var body: TextView
 
-    private var pendingState: Bundle? = null
+    private var pendingPayload: String? = null
+    private var payloadStarted = false
+    private val startPayload = Runnable { startPendingPayload() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         instanceTag = GuestSessionClient.nextInstance()
-        pendingState = savedInstanceState?.getBundle(EXTRA_GUEST_STATE)
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         body = TextView(this).apply {
@@ -62,7 +63,7 @@ open class GuestStubActivity : Activity() {
             }
         }
         showLaunchSplash()
-        if (!GuestSessionClient.attach(this, slot, generation, instanceTag, ::showPayload)) {
+        if (!GuestSessionClient.attach(this, slot, generation, instanceTag, ::deliverPayload)) {
             show("客人进程已绑定另一代会话")
         }
     }
@@ -85,9 +86,28 @@ open class GuestStubActivity : Activity() {
         )
     }
 
+    /**
+     * Let the launch window take focus and draw the splash before the guest runtime
+     * blocks the main thread. Starting the guest inside the focus callback makes the
+     * system wait more than five seconds for that focus event and kills the process.
+     */
+    private fun deliverPayload(raw: String) {
+        if (payloadStarted) return
+        pendingPayload = raw
+        window.decorView.removeCallbacks(startPayload)
+        window.decorView.postDelayed(startPayload, if (hasWindowFocus()) 0L else 400L)
+    }
+
+    private fun startPendingPayload() {
+        if (payloadStarted) return
+        val raw = pendingPayload ?: return
+        pendingPayload = null
+        payloadStarted = true
+        window.decorView.removeCallbacks(startPayload)
+        showPayload(raw)
+    }
+
     private fun showPayload(raw: String) {
-        val saved = pendingState
-        pendingState = null
         try {
             val payload = parsePayload(raw, slotOf(this))
             GuestBridgeLog.configure(
@@ -95,7 +115,7 @@ open class GuestStubActivity : Activity() {
             )
             if (payload.entryClass.isNullOrBlank()) {
                 GuestServices.onComponentsChanged = GuestSessionClient::components
-                hosted = GuestActivityBridge.start(this, payload, saved)
+                hosted = GuestActivityBridge.start(this, payload, null)
                 guestStarted = true
                 guestResumed = true
                 hosted?.onWindowFocusChanged(hasWindowFocus())
@@ -157,6 +177,9 @@ open class GuestStubActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && pendingPayload != null) {
+            window.decorView.post(startPayload)
+        }
         hosted?.onWindowFocusChanged(hasFocus)
     }
 
@@ -177,20 +200,18 @@ open class GuestStubActivity : Activity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        val guest = hosted ?: return
-        val state = Bundle()
-        try {
-            GuestActivityBridge.saveInstanceState(guest, state)
-            outState.putBundle(EXTRA_GUEST_STATE, state)
-        } catch (error: Throwable) {
-            // Losing view state is not a reason to fail the handover; the next instance
-            // still starts from a clean onCreate.
-            android.util.Log.e(EngineLog.TAG, "Guest saveInstanceState failed", error)
-        }
+        // The stub window hosts the guest view tree. Those Parcelables belong to the
+        // guest ClassLoader and cannot be restored by the host process, so saving the
+        // hierarchy would crash the next cold start with ClassNotFoundException.
+        // The guest runtime is rebuilt from the launch payload instead.
+    }
+
+    override fun onRestoreInstanceState(savedInstanceState: Bundle) {
+        // Ignore hierarchy state written by an older build for the same reason.
     }
 
     override fun onDestroy() {
+        window.decorView.removeCallbacks(startPayload)
         val finishing = isFinishing
         val changing = isChangingConfigurations
         EngineLog.event(

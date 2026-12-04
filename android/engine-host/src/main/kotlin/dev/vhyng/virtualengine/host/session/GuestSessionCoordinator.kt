@@ -111,6 +111,22 @@ internal object GuestSessionCoordinator {
                 return failure(EngineErrorCode.INVALID_ARGUMENT, "槽位、generation 或死亡标记无效")
             }
             return synchronized(lock) {
+                registry.sessionForSlot(slotId)?.let { existing ->
+                    if (existing.pid != pid || existing.generation != generation) {
+                        val startedAt = runCatching { existing.startTime }.getOrNull()
+                        val alive = if (startedAt != null) {
+                            GuestProcesses.sameProcessMayBeAlive(existing.pid, startedAt)
+                        } else {
+                            GuestProcesses.startTimeOf(existing.pid) != null
+                        }
+                        if (!alive) {
+                            // A dead owner must not keep the slot reserved: every retry
+                            // would receive a fresh generation and another CONFLICT.
+                            log("session_stale_cleanup", slotId, existing.generation, existing.pid)
+                            confirmDeath(existing, "claim")
+                        }
+                    }
+                }
                 when (val claim = registry.claim(slotId, generation, pid)) {
                     is GuestSessionRegistry.Claim.Conflict -> {
                         log("session_claim", slotId, generation, pid, "result" to "conflict")
