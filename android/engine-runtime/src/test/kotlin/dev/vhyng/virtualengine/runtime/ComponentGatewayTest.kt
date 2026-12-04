@@ -8,9 +8,8 @@ import org.junit.Test
 
 class ComponentGatewayTest {
     @Test
-    fun undeclaredComponentsStayUnsupported() {
+    fun componentsWithoutASystemPathStayUnsupported() {
         listOf(
-            { ComponentGateway.startService() },
             { ComponentGateway.bindService() },
             { ComponentGateway.sendBroadcast() },
             { ComponentGateway.queryProvider() },

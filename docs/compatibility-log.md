@@ -1,5 +1,31 @@
 # 兼容性日志
 
+## 2026-12-04 · 会话页跳转与输入焦点
+
+在小米 23116PN5BC、Android 16 上从聊天列表点击会话行。修复前，两个客人组件共用的宿主 stub 被 `SINGLE_TOP` 错误复用。成功创建会话页后，系统 Autofill 又因客人组件未注册而导致主线程等待 5 秒。加载窗口的 `NOT_FOCUSABLE` 也曾残留在新窗口上。
+
+显式跳转按客人清单组件决定是否保留 `SINGLE_TOP`。宿主转发同组件的 `onNewIntent`，加载界面保持窗口可聚焦。Android 16 仍可能按启发式为已排除的输入框触发 Autofill，Compose 又要求 Autofill 服务对象可获取。客人 Context 现在返回平台的禁用状态 AutofillManager，View 子树仍设置为不参与自动填充。
+
+真机以 slot 0、generation 207、PID 17649 复测。路由事件到会话挂载为 84 毫秒，Android 记录宿主页绘制为 53 毫秒。窗口取得焦点，输入框可打开系统键盘，复测期间未再出现 5 秒 Autofill 超时。Debug 版在真机同时输出带 slot、generation、PID 和原始栈帧的 `guest_bridge` 事件。
+
+## 2026-12-04 · 修复会话回收与停止竞态
+
+停止确认和挂载判定由同一会话锁串行执行。Rust 接受当前 generation 的停止后，宿主拒绝后续领取与挂载，并保留槽位直到确认原进程死亡。客人进程在绑定前持久化 PID 和内核启动时间，绑定或首次领取失败后退出，宿主按 generation 回收。部分初始化失败可终止仍处于 STARTING 的会话，即使已经出现运行组件。会话 Binder 绑定移到客人应用上下文，最后一个 Activity 销毁后，Service 仍能上报进入空闲。Android 16 真机复验待执行。
+
+## 2026-12-04 · 会话生命周期、启动阶段与同进程 Service
+
+按 [运行时重构计划](runtime-refactoring.md) 拆分会话与 Activity 生命周期。`IGuestSession` 现在区分 claim、ready、mount、unmount、components、requestStop 和 abort。claim 只领取启动参数，运行时初始化完成后才 ready；宿主主进程按 `(slotId, generation, pid)` 管理会话，重复领取幂等，其他进程领取同代返回 `CONFLICT`。死亡监听移到客人进程的会话客户端，每个会话只登记一次。
+
+配置变更时旧的客人 Activity 实例被销毁，Application、ClassLoader 和租约保留；新实例用实例标记挂载，旧的解除挂载回调不会撤销新挂载。最后一个挂载解除后等待交接窗口（5 秒；结束中的 Activity 800 毫秒），窗口内没有新挂载且没有运行中组件时，会话记 `STOPPING`、结束客人进程并轮询确认死亡；确认死亡后才释放槽，超时则保留占用。客人在绑定前写入 `(slot, generation, pid, 启动时间)` 进程标记：客人用 `setArgV0` 改名后 `/proc` 的 `:guestN` 扫描看不到它，宿主重启也会丢掉内存表，这个标记让活性判断仍以真实启动时间为准，避免把仍在运行的槽当成已死亡释放。`GuestStubActivity` 不再在 `onDestroy` 直接杀进程，也不再在旋转时把租约推进停止流程。之前日志里「旋转后 `claim` 返回 CONFLICT」的路径按此设计处理，真机尚未复测。
+
+启动流程拆成准备、初始化、挂载。`FrameworkAccess` 集中 `Activity.attach`（Android 16 的 20 参数签名）、`dispatchActivityResult`、`perform*`、`ActivityThread` 与 `ContextImpl` 访问，签名逐项解析；不在支持范围时抛 `UNSUPPORTED` 并在消息里带阶段和方法，不再按参数个数选重载或按类型猜顺序。初始化失败会把进程标记为不可再用并经会话死亡流程终止；挂载失败销毁半创建的实例并结束会话。客人回调异常保留原始原因，结果只分发一次。
+
+清单入口改为结构化 XML 解析：同一个 `<intent-filter>` 同时声明 MAIN 和 LAUNCHER 才算启动器，保留声明顺序、别名目标和「没有启动过滤器时取第一个启用组件」的历史回退。入口选择与 `ArchiveComponents` 共用同一份解析结果；缓存 schema 升至 6，旧缓存或损坏文件从原 APK 重建，`components.json` 以临时文件原子替换发布，重建和持久化失败写入结构化日志。
+
+同一客人进程内的显式 Service 开始有实现：当前 APK 声明、已启用、`android:process` 为空或等于当前进程时，`Context.startService`/`stopService` 与 `Service.stopSelf`/`stopSelfResult` 进入 `GuestServices`，在客人主线程调用 `onCreate`/`onStartCommand`/`onDestroy` 并维护 startId。运行中的 Service 通过会话的 `components` 事件保活进程；最后一个 Service 销毁且没有界面挂载时才结束会话。绑定、前台、跨客人进程 Service、静态广播和闹钟仍返回 `UNSUPPORTED`。
+
+验证结果：`cargo test --locked` 25 项通过；`verifyHostJni` 通过；Kotlin 单元测试 41 项通过（api 4、runtime 20、host 17），新增 `GuestSessionRegistryTest`、`GuestServiceResolverTest`，并扩充 `LauncherActivityTest` 覆盖同组件分离过滤器、多候选、禁用入口、别名和历史回退，以及网关仍拒绝未桥接组件的断言；`:app:assembleDebug` 与 `:app:assembleDebugAndroidTest` 通过。新增真机夹具 `FixtureService` 和 `GuestServicesTest`、缓存命中与首装一致性测试，但本次没有在 Android 16 真机上执行，以下项目仍待真机验收：旋转期间 PID/generation 不变且 Application 只初始化一次；双 Activity 与快速重建；返回键、主动停止和客人崩溃三条结束路径；绑定失败、初始化失败和交接超时；Service 的创建、重复启动、停止与会话退出清理；旧缓存重建与首装/命中结果一致。未在本次变更中使用任何具体应用身份作为接口或断言。
+
 ## 2026-12-04 · 启动入口解析、导航栏颜色与清单缓存
 
 客人清单里的自闭合 `<activity .../>` 被 `[^>]*` 贪婪吞掉了 `/>` 的 `/`，使 `/>` 分支永远匹配不上，正则继续吃到下一个 `</activity>`，把下一个 Activity 的 MAIN/LAUNCHER 过滤器并进当前块。结果是清单里第一个自闭合、没有启动过滤器的 Activity 被当成启动入口。以导入应用复现时，引擎拉起 `component.increase.motivate.MotivateContainerActivity`；该组件在正常启动流程之外抛 `RuntimeException: url 为空，请在 DomainsManager 类中配置 increase 对应 url`（SoulNet.java:145），`dev.vhyng.virtualengine:guest0` 随即退出。标签属性改为惰性消费后，同一清单解析出的启动入口是 `component.startup.main.MainActivity`。选择规则仍是「清单顺序里第一个已启用且声明 MAIN/LAUNCHER 的组件」，没有按包名分支。

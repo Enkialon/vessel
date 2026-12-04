@@ -30,6 +30,15 @@ internal object GuestWindowIdentity {
                 "hashCode" -> System.identityHashCode(proxy)
                 "toString" -> "GuestWindowIdentity"
                 else -> {
+                    if (method.name.startsWith("add")) {
+                        val toastWindow = args.filterIsInstance<WindowManager.LayoutParams>().firstOrNull {
+                            it.type == WindowManager.LayoutParams.TYPE_TOAST ||
+                                it.title.toString().contains("toast", ignoreCase = true)
+                        }
+                        if (toastWindow != null) {
+                            android.util.Log.i("VirtualEngine", "event=guest_window_trace", Throwable())
+                        }
+                    }
                     args.filterIsInstance<WindowManager.LayoutParams>().forEach { it.packageName = hostPackage }
                     forward { method.invoke(current, *args) }
                 }

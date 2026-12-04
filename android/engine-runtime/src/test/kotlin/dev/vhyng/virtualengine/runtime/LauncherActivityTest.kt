@@ -85,4 +85,110 @@ class LauncherActivityTest {
         """.trimIndent()
         assertEquals("org.example.app.Main", LauncherActivity.fromManifest(xml))
     }
+
+    @Test
+    fun mainAndLauncherInSeparateFiltersDoNotMarkTheComponentAsALauncher() {
+        val xml = """
+            <manifest package="org.example.app"><application>
+              <activity android:name=".Split">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                </intent-filter>
+                <intent-filter>
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+              <activity android:name=".Main">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application></manifest>
+        """.trimIndent()
+        assertEquals("org.example.app.Main", LauncherActivity.fromManifest(xml))
+        assertEquals(setOf("org.example.app.Main"), LauncherActivity.launcherNamesFromManifest(xml))
+    }
+
+    @Test
+    fun theFirstEnabledLauncherInManifestOrderWins() {
+        val xml = """
+            <manifest package="org.example.app"><application>
+              <activity android:name=".First">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+              <activity android:name=".Second">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application></manifest>
+        """.trimIndent()
+        assertEquals("org.example.app.First", LauncherActivity.fromManifest(xml))
+        assertEquals(
+            listOf("org.example.app.First", "org.example.app.Second"),
+            LauncherActivity.launcherNamesFromManifest(xml).toList(),
+        )
+    }
+
+    @Test
+    fun aDisabledLauncherIsSkippedUnlessOverridden() {
+        val xml = """
+            <manifest package="org.example.app"><application>
+              <activity android:name=".Icon" android:enabled="false">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+              <activity android:name=".Main">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application></manifest>
+        """.trimIndent()
+        assertEquals("org.example.app.Main", LauncherActivity.fromManifest(xml))
+        assertEquals(
+            "org.example.app.Icon",
+            LauncherActivity.fromManifest(xml) { name, enabled ->
+                enabled || name == "org.example.app.Icon"
+            },
+        )
+    }
+
+    @Test
+    fun noLauncherFallsBackToTheFirstEnabledComponentAsBefore() {
+        val xml = """
+            <manifest package="org.example.app"><application>
+              <activity android:name=".First" />
+              <activity android:name=".Second" />
+            </application></manifest>
+        """.trimIndent()
+        assertEquals("org.example.app.First", LauncherActivity.fromManifest(xml))
+        assertEquals(emptySet(), LauncherActivity.launcherNamesFromManifest(xml))
+    }
+
+    @Test
+    fun structureIsParsedFromXmlInsteadOfSearchingTheComponentText() {
+        val xml = """
+            <manifest package="org.example.app"><application>
+              <activity android:name=".Decoy">
+                <meta-data android:name="android.intent.action.MAIN" android:value="android.intent.category.LAUNCHER" />
+              </activity>
+              <activity android:name=".Main">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application></manifest>
+        """.trimIndent()
+        assertEquals("org.example.app.Main", LauncherActivity.fromManifest(xml))
+    }
 }

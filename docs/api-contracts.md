@@ -1,6 +1,6 @@
 # API 契约
 
-日期：2026-10-23。安装、卸载和合作式启动走这条契约。未声明的 Service、广播、Provider 和闹钟不在契约里。
+日期：2026-12-04。安装、卸载和合作式启动走这条契约。未声明的 Service、广播、Provider 和闹钟不在契约里。
 
 ## Kotlin
 
@@ -21,7 +21,15 @@
 
 `GuestLoadGate.refuseToLoad` 不打开调用方给出的路径，直接抛 `UNSUPPORTED`。`GuestRuntime.load` 只接受规范化后落在 `filesDir/virtual-engine/catalog/` 里的 APK。
 
-`ComponentGateway` 的 `startService`、`bindService`、`sendBroadcast`、`queryProvider`、`scheduleAlarm` 都抛 `UNSUPPORTED`。
+`ComponentGateway` 的 `bindService`、`sendBroadcast`、`queryProvider`、`scheduleAlarm` 都抛 `UNSUPPORTED`。`startService`/`stopService` 走客人进程内的显式、同进程 Service 注册表，见下文「客人组件」。
+
+标准 Activity 的启动分成准备、初始化、挂载三个阶段。准备阶段校验 APK 路径、入口组件和 Android 16 框架签名；初始化阶段建立进程内客人环境；挂载阶段创建 Activity 实例。框架签名不在已验证范围内时抛 `UNSUPPORTED`，消息带方法和阶段。初始化中途失败会把该进程标记为不可再用，经会话死亡流程终止，不会在同一进程里重试。
+
+显式同进程跳转按客人清单组件判断 `FLAG_ACTIVITY_SINGLE_TOP`。目标是当前已挂载的客人组件时，宿主将新 Intent 转交给原实例的 `onNewIntent`。目标不同则创建新的客人界面实例，即使两者共用同一个宿主 stub 类。
+
+客人 Context 提供 Android 16 的禁用状态 AutofillManager，用于界面库初始化。它没有系统 Autofill 后端，客人普通输入继续走系统输入法。标准客人界面的 View 子树也标记为不参与自动填充。
+
+Debug 构建在 Logcat 的 `VirtualEngine` 标签下记录 `event=guest_bridge`。记录包含 slot、generation、PID、桥接操作和结果。异常记录保留原始栈帧及异常类型，同一会话内的重复错误合并。
 
 空间 id 由 SQLite `AUTOINCREMENT` 分配，删除后不复用，也不是 Android `UserHandle`。
 
@@ -75,6 +83,33 @@
 
 ## 进程池
 
-宿主 Manifest 合并进四个不导出的 Activity：`:guest0`、`:guest1`、`:guest2`、`:guest3`，以及只在主进程运行的 `GuestSessionService`。没有 generation 的启动只报告 slot、进程名和 pid。带 generation 的启动先向主进程 claim，generation 匹配才拿到 catalog 路径。Activity 销毁时先记 `STOPPING` 再结束本进程，槽要等死亡确认后才释放。从未真正 `startActivity` 的租约走 `cancelBeforeStart`。
+宿主 Manifest 合并进四个不导出的 Activity：`:guest0`、`:guest1`、`:guest2`、`:guest3`，以及只在主进程运行的 `GuestSessionService`。没有 generation 的启动只报告 slot、进程名和 pid。
+
+宿主主进程的会话协调对象按 `(slotId, generation, pid)` 管理会话，AIDL 事件是：
+
+| 方法 | 语义 |
+|---|---|
+| `claim(slot, generation, client)` | 领取启动参数，返回 payload JSON 或 `ERR\|CODE\|message`。同一代、同一进程重复领取返回同一 payload；其他进程领取同代返回 `CONFLICT`。不会把槽置为 `ACTIVE` |
+| `ready(slot, generation)` | 客人运行时（Application/ClassLoader/Provider）初始化完成后调用，槽从 `STARTING` 进入 `ACTIVE`，重复调用幂等。会话已停止接收挂载时返回 `false` |
+| `mount(slot, generation, instance)` | 一个宿主 stub Activity 实例挂载了客人界面。`instance` 是实例标记。已进入停止流程时返回 `false` |
+| `unmount(slot, generation, instance, finishing)` | 解除挂载。旧实例的迟到回调不会解除新挂载；最后一个挂载解除后才进入交接窗口，`finishing=true` 用较短窗口 |
+| `components(slot, generation, running)` | 客人进程是否仍有必须保活的标准组件（当前是已启动的 Service） |
+| `requestStop(slot, generation, finishing)` | 客人请求结束空闲会话。仍有挂载或运行中组件时被忽略。等候配置重建时使用较长交接窗口 |
+| `abort(slot, generation)` | 初始化污染了客人进程。允许从 `STARTING` 进入 `STOPPING`，即使已有组件也结束进程，确认死亡后释放槽 |
+
+会话服务校验调用 UID 和进程身份。配置变更时旧的客人 Activity 实例被销毁，Application、ClassLoader 和会话保留；新实例在交接窗口内挂载即取消停止。窗口超时且没有仍需运行的组件时，会话先记 `STOPPING`、结束客人进程，并轮询确认死亡后才释放槽；等待死亡超时则保留占用，等死亡回调继续清理。迟到或重复的停止、死亡回调按 generation 校验，不影响下一代租约。从未真正 `startActivity` 的租约由宿主 UI 走 `cancelBeforeStart`。客人进程在绑定前记录 generation、PID 和内核启动时间。绑定或领取失败时退出客人进程，宿主凭记录确认死亡后回收同一代租约。
+
+## 客人组件
+
+同一客人进程内的显式 Service 由 `GuestServices` 管理：`onCreate`、重复 `startService` 各一次 `onStartCommand`、`stopService`/`stopSelf`/`stopSelfResult` 到 `onDestroy`，全部在主线程执行。只在以下条件全部满足时启动：
+
+- Intent 带显式组件，包名是当前客人包名；
+- 组件在当前 APK 的 `<service>` 里声明；
+- `GuestComponentSettings` 判定为启用；
+- `android:process` 为空或等于当前客人进程。
+
+客人进程持有会话绑定。已启动的 Service 让会话保持存活，最后一个 Service 销毁且没有界面挂载时，通过该绑定通知宿主并结束空闲会话。绑定 Service、前台 Service、跨客人进程 Service、静态广播和闹钟仍未桥接，继续返回 `UNSUPPORTED`。
+
+清单入口由结构化 XML 解析决定：只有同一个 `<intent-filter>` 同时声明 `MAIN` 和 `LAUNCHER` 才算启动器；组件声明顺序决定优先级；`activity-alias` 返回它的 `targetActivity`。没有启动过滤器时保留历史回退：取第一个启用组件。解析结果写入 `components.json`，缓存 schema 变化或文件损坏时从原 APK 重建，并以原子替换发布。
 
 槽状态机有 4 个槽，状态是 `FREE/RESERVED/STARTING/ACTIVE/STOPPING/DEAD/FAILED`。启动恢复把仍占用的槽降为未确认的 `DEAD`。中断的 `STAGING` 在打开注册表时变成 `FAILED`，不会被提升成已安装。

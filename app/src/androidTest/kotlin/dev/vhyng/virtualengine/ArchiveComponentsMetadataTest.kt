@@ -4,6 +4,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.vhyng.virtualengine.runtime.ArchiveComponents
+import dev.vhyng.virtualengine.runtime.LauncherActivity
 import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -74,8 +75,47 @@ class ArchiveComponentsMetadataTest {
             assertEquals(expected.applicationInfo!!.targetSdkVersion, restored.applicationInfo!!.targetSdkVersion)
             assertTrue(restored.applicationInfo!!.targetSdkVersion > 0)
             assertEquals(expected.applicationInfo!!.flags, restored.applicationInfo!!.flags)
-            assertEquals(4, JSONObject(ArchiveComponents.fileFor(apk).readText()).getInt("schema"))
+            assertEquals(ArchiveComponents.SCHEMA, JSONObject(ArchiveComponents.fileFor(apk).readText()).getInt("schema"))
         } finally { dir.deleteRecursively() }
     }
 
+    @Test
+    fun cacheHitSelectsTheSameLauncherAsAFreshParse() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val dir = File(context.cacheDir, "launcher-cache-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val source = File(instrumentation.context.applicationInfo.sourceDir)
+            val first = File(dir, "first/base.apk").apply { parentFile.mkdirs() }
+            val second = File(dir, "second/base.apk").apply { parentFile.mkdirs() }
+            source.copyTo(first)
+            source.copyTo(second)
+
+            // Write the same structured launcher list the install path persists.
+            val flags = android.content.pm.PackageManager.GET_ACTIVITIES
+            val info = requireNotNull(context.packageManager.getPackageArchiveInfo(first.path, flags))
+            val names = LauncherActivity.launcherNames(first)
+            ArchiveComponents.write(info, names, ArchiveComponents.fileFor(first))
+            val cachedClass = ArchiveComponents.launcherClass(
+                first, ArchiveComponents.load(first, context.packageManager), null,
+            )
+
+            // No cache for the second copy: it goes through the fresh APK parse and
+            // rebuilds the cache before answering.
+            val freshClass = ArchiveComponents.launcherClass(
+                second, ArchiveComponents.load(second, context.packageManager), null,
+            )
+
+            assertEquals(freshClass, cachedClass)
+            assertEquals(
+                names.toList(),
+                JSONObject(ArchiveComponents.fileFor(second).readText())
+                    .getJSONArray("launchers").let { array ->
+                        List(array.length()) { array.getString(it) }
+                    },
+            )
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

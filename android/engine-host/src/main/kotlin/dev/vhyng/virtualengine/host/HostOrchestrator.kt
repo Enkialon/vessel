@@ -2,6 +2,7 @@ package dev.vhyng.virtualengine.host
 
 import android.content.Context
 import android.net.Uri
+import dev.vhyng.virtualengine.host.session.GuestSessionCoordinator
 import dev.vhyng.virtualengine.api.AppHandle
 import dev.vhyng.virtualengine.api.EngineErrorCode
 import dev.vhyng.virtualengine.api.EngineException
@@ -32,6 +33,7 @@ class HostOrchestrator internal constructor(
         { name, fields -> EngineLog.event(name, fields) },
         AndroidApkSource(context.applicationContext),
     ) {
+        GuestProcessMarkers.install(context)
         val root = File(context.applicationContext.filesDir, "virtual-engine")
         JniNativeGateway.open(root.absolutePath)
     }
@@ -114,19 +116,24 @@ class HostOrchestrator internal constructor(
     override suspend fun prepareLaunch(handle: AppHandle): LaunchDescriptor =
         nativeCall("prepare_launch") {
             releaseAbsentGuests()
-            EngineJson.decodeLaunch(native.prepareLaunch(handle.spaceId, handle.packageName))
+            EngineJson.decodeLaunch(native.prepareLaunch(handle.spaceId, handle.packageName)).also {
+                if (apks != null) GuestSessionCoordinator.watchStartup(this, it.slotId, it.generation)
+            }
         }
 
-    fun claimPayload(slotId: Int, generation: Long): String {
-        if (!native.noteReady(slotId, generation)) {
-            throw EngineException(EngineErrorCode.CONFLICT, "租约 generation 不匹配")
-        }
-        return native.launchPayload(slotId, generation)
-    }
+    /**
+     * Reads the launch parameters for an already-validated lease. Claiming is not
+     * readiness: the slot stays STARTING until [noteGuestReady] is called after the
+     * in-process guest runtime has been initialized.
+     */
+    fun launchPayload(slotId: Int, generation: Long): String =
+        native.launchPayload(slotId, generation)
 
-    fun noteGuestStopping(slotId: Int, generation: Long) {
+    fun noteGuestReady(slotId: Int, generation: Long): Boolean =
+        native.noteReady(slotId, generation)
+
+    fun noteGuestStopping(slotId: Int, generation: Long): Boolean =
         native.noteStopping(slotId, generation)
-    }
 
     fun noteGuestDeath(slotId: Int, generation: Long) {
         native.noteDeath(slotId, generation)
@@ -145,13 +152,20 @@ class HostOrchestrator internal constructor(
             EngineJson.decodeUninstall(native.uninstall(handle.spaceId, handle.packageName, keepData))
         }
 
-    private fun releaseAbsentGuests() {
+    private fun releaseAbsentGuests() = GuestSessionCoordinator.withSessionLock {
         val alive = GuestProcesses.aliveSlots()
+        GuestProcessMarkers.recoverFailedStarts(alive) { slot, generation ->
+            native.noteDeath(slot, generation)
+        }
         for (slot in 0 until 4) {
             if (slot !in alive) {
                 native.confirmProcessAbsent(slot)
             }
         }
+    }
+
+    internal fun recoverFailedStarts() {
+        GuestProcessMarkers.recoverFailedStarts(GuestProcesses.aliveSlots(), ::noteGuestDeath)
     }
 
     private suspend fun <T> nativeCall(feature: String, block: () -> T): T = withContext(io) {

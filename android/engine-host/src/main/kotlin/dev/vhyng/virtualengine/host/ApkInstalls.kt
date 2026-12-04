@@ -82,9 +82,12 @@ internal object ApkInstalls {
                 .put("minSdk", baseInfo.applicationInfo?.minSdkVersion?.takeIf { it > 0 } ?: 1)
             metadata.putNullable("versionName", baseInfo.versionName)
             metadata.putNullable("label", baseInfo.applicationInfo?.loadLabel(source.packageManager)?.toString())
+            // One structured parse feeds both the launch metadata and the component
+            // cache, so a later cache hit selects the same entry.
+            val manifest = runCatching { LauncherActivity.summary(base) }.getOrNull()
             val declared = baseInfo.activities?.firstOrNull()?.name
-            val launcher = runCatching { LauncherActivity.resolve(base, declared) }.getOrNull()
-            val launcherNames = runCatching { LauncherActivity.launcherNames(base) }.getOrDefault(emptySet())
+            val launcher = manifest?.entryClass() ?: declared
+            val launcherNames = manifest?.launcherNames ?: emptySet()
             ArchiveComponents.write(baseInfo, launcherNames, File(native.stagingFile(ticket, ArchiveComponents.FILE_NAME)))
             metadata.putNullable("entryClass", baseInfo.applicationInfo?.metaData?.getString(ENTRY_META))
             metadata.putNullable("activityClass", launcher ?: declared)

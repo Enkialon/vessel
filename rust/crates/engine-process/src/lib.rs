@@ -255,6 +255,10 @@ impl SlotPool {
 
     pub fn begin_stop(&mut self, lease: &Lease) -> Result<bool, EngineError> {
         self.transition(lease, |slot| match slot.state {
+            SlotState::Starting if slot.in_flight => {
+                slot.state = SlotState::Stopping;
+                Ok(true)
+            }
             SlotState::Active if !slot.in_flight => {
                 slot.state = SlotState::Stopping;
                 slot.in_flight = true;
@@ -399,6 +403,22 @@ mod tests {
         assert_eq!(slot.process.unwrap(), second.process);
         assert!(pool.on_ready(&second).unwrap());
         assert_eq!(pool.confirmed_running().len(), 1);
+    }
+
+    #[test]
+    fn a_starting_slot_can_stop_but_stays_leased_until_death() {
+        let mut pool = SlotPool::new(1);
+        let first = pool.reserve(key(1, "com.example.one", "main")).unwrap();
+        assert!(pool.mark_starting(&first).unwrap());
+        assert!(pool.begin_stop(&first).unwrap());
+        assert!(pool.on_ready(&first).is_err());
+        assert!(!pool.release(&first).unwrap());
+        assert!(pool.on_died(&first).unwrap());
+        assert!(pool.release(&first).unwrap());
+
+        let second = pool.reserve(key(2, "com.example.two", "main")).unwrap();
+        assert_ne!(first.generation, second.generation);
+        assert!(!pool.begin_stop(&first).unwrap());
     }
 
     #[test]

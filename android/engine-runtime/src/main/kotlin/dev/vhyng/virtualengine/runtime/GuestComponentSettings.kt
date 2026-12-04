@@ -41,8 +41,12 @@ internal object GuestComponentSettings {
         save(mapOf("application" to state))
     }
 
-    fun enabled(name: String, manifestDefault: Boolean): Boolean =
-        enabledState("application", applicationDefault) && enabledState(name, manifestDefault)
+    fun enabled(name: String, manifestDefault: Boolean): Boolean {
+        // The prepare stage resolves the entry component before process state is
+        // initialized; manifest defaults are the only answer available then.
+        if (!::preferences.isInitialized) return applicationDefault && manifestDefault
+        return enabledState("application", applicationDefault) && enabledState(name, manifestDefault)
+    }
 
     private fun enabledState(key: String, default: Boolean): Boolean = when (
         preferences.getInt(key, PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)

@@ -1,8 +1,11 @@
 package dev.vhyng.virtualengine.runtime
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.ServiceConnection
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -12,6 +15,9 @@ import android.content.res.Resources
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import android.os.Bundle
+import android.view.autofill.AutofillManager
+import dev.vhyng.virtualengine.api.EngineErrorCode
+import dev.vhyng.virtualengine.api.EngineException
 import java.io.File
 
 class GuestContext(
@@ -30,6 +36,18 @@ class GuestContext(
 ) : ContextWrapper(base), PackageQuery {
     var guestApplication: Context? = null
     internal var activityIntentRouter: ((Intent) -> Intent)? = null
+    private var appWidgets: AppWidgetManager? = null
+    private val autofillServiceName = base.getSystemServiceName(AutofillManager::class.java)
+    private val autofillManager by lazy {
+        GuestBridgeLog.observe("autofill.getSystemService") {
+            val manager = try {
+                FrameworkAccess.disabledAutofillManager(this)
+            } catch (error: FrameworkUnavailable) {
+                throw EngineException(EngineErrorCode.UNSUPPORTED, "客人 Autofill 接口不在支持范围", error)
+            }
+            GuestBridgeLog.fallback("autofill.getSystemService", "virtual_activity_not_registered", manager)
+        }
+    }
     init {
         dataDir.mkdirs()
         filesDir.mkdirs()
@@ -41,6 +59,25 @@ class GuestContext(
     override fun getClassLoader(): ClassLoader = guestClassLoader ?: super.getClassLoader()
 
     override fun getApplicationContext(): Context = guestApplication ?: this
+
+    override fun getSystemService(name: String): Any? = when (name) {
+        Context.APPWIDGET_SERVICE -> guestAppWidgetManager()
+        autofillServiceName -> autofillManager
+        else -> super.getSystemService(name)
+    }
+
+    /**
+     * Widget queries are bound to the real package/UID, so a guest package reaches the
+     * system as the host UID and is rejected. Give the guest a manager backed by the
+     * virtual-package proxy instead; the real manager is never mutated.
+     */
+    private fun guestAppWidgetManager(): AppWidgetManager? {
+        appWidgets?.let { return it }
+        val real = super.getSystemService(Context.APPWIDGET_SERVICE) as? AppWidgetManager ?: return null
+        val wrapped = GuestAppWidgets.wrap(baseContext, real) ?: real
+        appWidgets = wrapped
+        return wrapped
+    }
 
     override fun startActivity(intent: Intent) =
         super.startActivity(activityIntentRouter?.invoke(intent) ?: intent)
@@ -55,6 +92,40 @@ class GuestContext(
         super.startActivities(intents.map { activityIntentRouter?.invoke(it) ?: it }.toTypedArray(), options)
 
     override fun getPackageName(): String = guestPackage
+
+    /**
+     * Only components of this guest go to the in-process registry. An explicit Service
+     * of another real package remains a system call with the host's real identity.
+     */
+    override fun startService(service: Intent): ComponentName? {
+        val component = service.component
+        if (component?.packageName == guestPackage) return GuestServices.start(this, service)
+        if (component == null && service.`package` == guestPackage) {
+            GuestBridgeLog.unsupported("service.start", "客人隐式 Service 解析尚未实现，需要显式组件")
+        }
+        return GuestBridgeLog.observe("service.start.system") { super.startService(service) }
+    }
+
+    override fun stopService(service: Intent): Boolean {
+        if (service.component?.packageName == guestPackage) {
+            return GuestServices.stop(this, service)
+        }
+        return GuestBridgeLog.observe("service.stop.system") { super.stopService(service) }
+    }
+
+    override fun bindService(service: Intent, connection: ServiceConnection, flags: Int): Boolean {
+        if (service.component?.packageName == guestPackage) {
+            GuestBridgeLog.unsupported("service.bind", "绑定客人 Service 尚未实现")
+        }
+        return GuestBridgeLog.observe("service.bind.system") { super.bindService(service, connection, flags) }
+    }
+
+    override fun startForegroundService(service: Intent): ComponentName? {
+        if (service.component?.packageName == guestPackage) {
+            GuestBridgeLog.unsupported("service.start_foreground", "客人前台 Service 尚未实现")
+        }
+        return GuestBridgeLog.observe("service.start_foreground.system") { super.startForegroundService(service) }
+    }
 
     override fun getPackageManager(): PackageManager = guestPackageManager ?: super.getPackageManager()
 

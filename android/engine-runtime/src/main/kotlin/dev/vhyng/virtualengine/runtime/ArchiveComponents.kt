@@ -18,13 +18,18 @@ import org.json.JSONObject
 /**
  * Component list captured once at install. Launch and package queries read this file
  * instead of opening the APK again.
+ *
+ * The launcher list comes from [LauncherActivity]'s structured manifest parse and keeps
+ * its declaration order. The cache is replaced atomically; a stale schema or a corrupt
+ * file is rebuilt from the APK, and a failed rebuild stays diagnosable in the log.
  */
 object ArchiveComponents {
     const val FILE_NAME = "components.json"
-    // 5: rebuilt the launcher list so a self-closing activity can no longer absorb
-    // the next component's MAIN/LAUNCHER filter.
-    private const val SCHEMA = 5
-    private val launchers = HashMap<String, Set<String>>()
+    // 6: MAIN/LAUNCHER must be declared in the same intent-filter, parsed as XML,
+    // and launcher order is preserved so a cache hit selects the same entry.
+    const val SCHEMA = 6
+    private const val TAG = "VirtualEngine"
+    private val launchers = HashMap<String, List<String>>()
     private val records = HashMap<String, JSONObject>()
 
     fun fileFor(apk: File): File = File(apk.parentFile, FILE_NAME)
@@ -87,7 +92,7 @@ object ArchiveComponents {
                     .put("writePermission", provider.writePermission.orEmpty()))
             }
         })
-        dest.writeText(json.toString())
+        publish(json.toString(), dest)
     }
 
     fun load(apk: File, source: PackageManager): PackageInfo {
@@ -101,22 +106,70 @@ object ArchiveComponents {
                 remember(apk, json)
                 return toPackageInfo(json)
             }
+            android.util.Log.i(
+                TAG,
+                "event=components_cache_rebuild reason=${if (json == null) "corrupt" else "stale_schema"} " +
+                    "path=${apk.path}",
+            )
         }
         val flags = PackageManager.GET_ACTIVITIES or PackageManager.GET_META_DATA or
             PackageManager.GET_PROVIDERS or PackageManager.GET_SERVICES or
             PackageManager.GET_RECEIVERS or PackageManager.GET_PERMISSIONS or PackageManager.MATCH_DISABLED_COMPONENTS
         val parsed = source.getPackageArchiveInfo(apk.path, flags)
             ?: throw EngineException(EngineErrorCode.INVALID_ARGUMENT, "无法解析 APK 清单")
-        val names = runCatching { LauncherActivity.launcherNames(apk) }.getOrDefault(emptySet())
+        // One structured parse feeds both launcher resolution and the persisted cache.
+        val names = runCatching { LauncherActivity.summary(apk) }
+            .onFailure {
+                android.util.Log.w(
+                    TAG,
+                    "event=components_parse_failed path=${apk.path} " +
+                        "reason=${it.javaClass.simpleName}: ${it.message}",
+                    it,
+                )
+            }
+            .getOrNull()
+            ?.launcherNames
+            ?: emptySet()
         // The catalog marks install artifacts read-only, including a stale component
         // cache. Rebuilt metadata still has to be persisted, or every launch reparses
         // the whole APK.
         runCatching {
             if (stored.exists()) stored.setWritable(true)
             write(parsed, names, stored)
+            android.util.Log.i(
+                TAG,
+                "event=components_cache_rebuilt path=${apk.path} launchers=${names.size}",
+            )
+        }.onFailure {
+            android.util.Log.w(
+                TAG,
+                "event=components_cache_write_failed path=${apk.path} " +
+                    "reason=${it.javaClass.simpleName}: ${it.message}",
+                it,
+            )
         }
-        launchers[apk.path] = names
+        launchers[apk.path] = names.toList()
         return parsed
+    }
+
+    /** Publishes a complete cache file; a partial write never becomes visible. */
+    private fun publish(content: String, dest: File) {
+        val parent = dest.absoluteFile.parentFile ?: throw java.io.IOException("缓存没有父目录")
+        val temp = File(parent, "${dest.name}.${System.nanoTime()}.tmp")
+        try {
+            temp.writeText(content)
+            if (dest.exists()) dest.setWritable(true)
+            if (temp.renameTo(dest)) return
+            // Some filesystems refuse to replace an existing destination.
+            if (dest.exists() && !dest.delete()) {
+                throw java.io.IOException("无法替换缓存 ${dest.path}")
+            }
+            if (!temp.renameTo(dest)) {
+                throw java.io.IOException("无法发布缓存 ${dest.path}")
+            }
+        } finally {
+            temp.delete()
+        }
     }
 
     fun launcherClass(
@@ -127,11 +180,15 @@ object ArchiveComponents {
     ): String {
         val names = launchers[apk.path]
         if (names == null) {
-            return fallback ?: throw IllegalArgumentException("清单里没有可启动的 Activity")
+            return fallback ?: throw EngineException(
+                EngineErrorCode.UNSUPPORTED, "清单里没有可启动的 Activity",
+            )
         }
         val activities = info.activities.orEmpty()
-        for (activity in activities) {
-            if (activity.name !in names) continue
+        // The persisted order is the manifest declaration order, so the same component
+        // wins on a cache hit as on the first parse.
+        for (name in names) {
+            val activity = activities.firstOrNull { it.name == name } ?: continue
             if (!(enabled?.invoke(activity.name, activity.enabled) ?: activity.enabled)) continue
             return activity.targetActivity ?: activity.name
         }
@@ -139,12 +196,14 @@ object ArchiveComponents {
             if (!(enabled?.invoke(activity.name, activity.enabled) ?: activity.enabled)) continue
             return activity.targetActivity ?: activity.name
         }
-        return fallback ?: throw IllegalArgumentException("清单里没有可启动的 Activity")
+        return fallback ?: throw EngineException(
+            EngineErrorCode.UNSUPPORTED, "清单里没有可启动的 Activity",
+        )
     }
 
     private fun remember(apk: File, json: JSONObject) {
         records[apk.path] = json
-        launchers[apk.path] = json.optJSONArray("launchers").toSet()
+        launchers[apk.path] = json.optJSONArray("launchers").toStringList()
     }
 
     private fun activitiesJson(items: Array<out ActivityInfo>?): JSONArray = JSONArray().apply {
@@ -292,8 +351,8 @@ object ArchiveComponents {
         return bundle
     }
 
-    private fun JSONArray?.toSet(): Set<String> {
-        if (this == null) return emptySet()
-        return List(length()) { index -> getString(index) }.toSet()
+    private fun JSONArray?.toStringList(): List<String> {
+        if (this == null) return emptyList()
+        return List(length()) { index -> getString(index) }
     }
 }

@@ -34,60 +34,76 @@ internal object GuestContentObservers {
                 Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
             )
             field.set(null, Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { proxy, method, raw ->
-                val args = raw ?: emptyArray()
-                when (method.name) {
-                    "equals" -> proxy === args.firstOrNull()
-                    "hashCode" -> System.identityHashCode(proxy)
-                    "toString" -> "GuestContentObservers"
-                    "registerContentObserver" -> {
-                        val uri = args[0] as Uri
-                        if (owns(uri)) {
+                GuestBridgeLog.observe("provider.${method.name}") {
+                    val args = raw ?: emptyArray()
+                    when (method.name) {
+                        "equals" -> proxy === args.firstOrNull()
+                        "hashCode" -> System.identityHashCode(proxy)
+                        "toString" -> "GuestContentObservers"
+                        "registerContentObserver" -> {
+                            val uri = args[0] as Uri
+                            if (owns(uri)) {
+                                synchronized(registrations) {
+                                    registrations += Registration(uri, args[1] as Boolean, args[2] as IInterface)
+                                }
+                                null
+                            } else forward { method.invoke(real, *args) }
+                        }
+                        "unregisterContentObserver" -> {
+                            val binder = (args[0] as IInterface).asBinder()
                             synchronized(registrations) {
-                                registrations += Registration(uri, args[1] as Boolean, args[2] as IInterface)
+                                registrations.removeAll { it.observer.asBinder() == binder }
                             }
-                            null
-                        } else forward { method.invoke(real, *args) }
-                    }
-                    "unregisterContentObserver" -> {
-                        val binder = (args[0] as IInterface).asBinder()
-                        synchronized(registrations) {
-                            registrations.removeAll { it.observer.asBinder() == binder }
+                            // An observer can also have registrations with the system.
+                            forward { method.invoke(real, *args) }
                         }
-                        // An observer can also have registrations with the system.
-                        forward { method.invoke(real, *args) }
-                    }
-                    "notifyChange" -> {
-                        @Suppress("UNCHECKED_CAST")
-                        val uris = args[0] as Array<Uri>
-                        val (local, external) = uris.partition { owns(it) }
-                        val origin = (args[1] as? IInterface)?.asBinder()
-                        val wantsSelf = args[2] as Boolean
-                        val flags = args[3] as Int
-                        val user = args[4] as Int
-                        val snapshot = synchronized(registrations) { registrations.toList() }
-                        for (registration in snapshot) {
-                            val self = registration.observer.asBinder() == origin
-                            if (self && !wantsSelf) continue
-                            val matches = local.filter { uri ->
-                                matches(registration.uri, uri, registration.descendants, flags)
+                        "notifyChange" -> {
+                            @Suppress("UNCHECKED_CAST")
+                            val uris = args[0] as Array<Uri>
+                            val (local, external) = uris.partition { owns(it) }
+                            val origin = (args[1] as? IInterface)?.asBinder()
+                            val wantsSelf = args[2] as Boolean
+                            val flags = args[3] as Int
+                            val user = args[4] as Int
+                            val snapshot = synchronized(registrations) { registrations.toList() }
+                            for (registration in snapshot) {
+                                val self = registration.observer.asBinder() == origin
+                                if (self && !wantsSelf) continue
+                                val matches = local.filter { uri ->
+                                    matches(registration.uri, uri, registration.descendants, flags)
+                                }
+                                if (matches.isNotEmpty()) {
+                                    forward { callback.invoke(registration.observer, self, matches.toTypedArray(), flags, user) }
+                                }
                             }
-                            if (matches.isNotEmpty()) {
-                                forward { callback.invoke(registration.observer, self, matches.toTypedArray(), flags, user) }
+                            if (external.isEmpty()) null else {
+                                val forwarded = args.copyOf()
+                                forwarded[0] = external.toTypedArray()
+                                forward { method.invoke(real, *forwarded) }
                             }
                         }
-                        if (external.isEmpty()) null else {
-                            val forwarded = args.copyOf()
-                            forwarded[0] = external.toTypedArray()
-                            forward { method.invoke(real, *forwarded) }
-                        }
+                        // A virtual install has no system sync adapters. The host does not hold
+                        // WRITE_SYNC_SETTINGS, so forwarding these calls throws SecurityException
+                        // on guest worker threads. Report the virtual state instead.
+                        "setIsSyncable", "setSyncAutomatically", "addPeriodicSync",
+                        "removePeriodicSync", "requestSync", "cancelSync",
+                        "setMasterSyncAutomatically", "getSyncStatus" -> syncFallback(method.name, null)
+                        "getIsSyncable" -> syncFallback(method.name, 0)
+                        "getSyncAutomatically", "isSyncActive", "isSyncPending",
+                        "getMasterSyncAutomatically" -> syncFallback(method.name, false)
+                        "getPeriodicSyncs", "getCurrentSyncs", "getCurrentSyncsAsUser" ->
+                            syncFallback(method.name, emptyList<Any>())
+                        else -> forward { method.invoke(real, *args) }
                     }
-                    else -> forward { method.invoke(real, *args) }
                 }
             })
             installed = true
         }
         authorities += guestAuthorities
     }
+
+    private fun <T> syncFallback(operation: String, value: T): T =
+        GuestBridgeLog.fallback("provider.$operation", "guest_sync_adapter_unavailable", value)
 
     private fun owns(uri: Uri): Boolean = synchronized(this) { uri.authority in authorities }
 

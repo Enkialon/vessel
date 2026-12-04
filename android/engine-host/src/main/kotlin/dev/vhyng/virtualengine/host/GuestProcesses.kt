@@ -3,6 +3,8 @@ package dev.vhyng.virtualengine.host
 import java.io.File
 import android.os.Process
 import android.system.Os
+import android.system.ErrnoException
+import android.system.OsConstants
 import java.util.concurrent.ConcurrentHashMap
 
 internal object GuestProcesses {
@@ -10,11 +12,20 @@ internal object GuestProcesses {
     private data class Identity(val generation: Long, val pid: Int, val startTime: String)
     private val claimed = ConcurrentHashMap<Int, Identity>()
 
-    fun track(slotId: Int, generation: Long, pid: Int): Boolean {
-        if (runCatching { Os.stat("/proc/$pid").st_uid }.getOrNull() != Process.myUid()) return false
-        val start = startTime(pid) ?: return false
+    fun track(slotId: Int, generation: Long, pid: Int, packageName: String): String? {
+        if (pid <= 0) return null
+        if (runCatching { Os.stat("/proc/$pid").st_uid }.getOrNull() != Process.myUid()) return null
+        val start = startTimeOf(pid) ?: return null
+        val existing = claimed[slotId]
+        // Before the guest renames its argv[0], the kernel name proves which declared
+        // slot this process belongs to. A repeated claim after the rename keeps the
+        // identity established by the first one.
+        if (existing != Identity(generation, pid, start)) {
+            val command = readCommand(File("/proc/$pid/cmdline")) ?: return null
+            if (command != "$packageName:guest$slotId") return null
+        }
         claimed[slotId] = Identity(generation, pid, start)
-        return true
+        return start
     }
 
     fun forget(slotId: Int, generation: Long, pid: Int) {
@@ -24,9 +35,9 @@ internal object GuestProcesses {
     }
 
     fun aliveSlots(): Set<Int> {
-        val alive = mutableSetOf<Int>()
+        val alive = GuestProcessMarkers.aliveSlots().toMutableSet()
         claimed.forEach { (slot, identity) ->
-            if (startTime(identity.pid) == identity.startTime) alive += slot
+            if (sameProcessMayBeAlive(identity.pid, identity.startTime)) alive += slot
         }
         val proc = File("/proc").listFiles() ?: return alive
         for (dir in proc) {
@@ -39,14 +50,19 @@ internal object GuestProcesses {
         return alive
     }
 
-    fun stillAlive(pid: Int, slotId: Int): Boolean {
+    fun sameProcessMayBeAlive(pid: Int, startTime: String): Boolean {
         if (pid <= 0) return false
-        claimed[slotId]?.takeIf { it.pid == pid }?.let { return startTime(pid) == it.startTime }
-        val command = readCommand(File("/proc/$pid/cmdline")) ?: return false
-        return command.contains(":guest$slotId")
+        startTimeOf(pid)?.let { return it == startTime }
+        return try {
+            Os.kill(pid, 0)
+            true
+        } catch (error: ErrnoException) {
+            error.errno != OsConstants.ESRCH
+        }
     }
 
-    private fun startTime(pid: Int): String? = runCatching {
+    /** Kernel start time of the pid, used to detect pid reuse. */
+    fun startTimeOf(pid: Int): String? = runCatching {
         val fields = File("/proc/$pid/stat").readText().substringAfterLast(')').trim().split(Regex("\\s+"))
         if (fields.firstOrNull() in listOf("Z", "X")) null else fields.getOrNull(19)
     }.getOrNull()

@@ -41,7 +41,10 @@ internal object GuestNotificationChannels {
         private val guest: String,
         private val namespace: NotificationChannelNamespace,
     ) : java.lang.reflect.InvocationHandler {
-        override fun invoke(proxy: Any, method: Method, raw: Array<out Any>?): Any? {
+        override fun invoke(proxy: Any, method: Method, raw: Array<out Any>?): Any? =
+            GuestBridgeLog.observe("notification.${method.name}") { dispatch(method, raw) }
+
+        private fun dispatch(method: Method, raw: Array<out Any>?): Any? {
             val args = Array<Any?>(raw?.size ?: 0) { raw!![it] }
             // Only package positions from the platform interface count as identity. Channel IDs,
             // group IDs and attribution tags may themselves happen to equal a package name.
@@ -91,8 +94,15 @@ internal object GuestNotificationChannels {
                     args[0] = host
                     return slice(list(forward(method, args)).mapNotNull { inbound(it) })
                 }
-                "enqueueNotificationWithTag", "cancelNotificationWithTag", "cancelAllNotifications",
-                "getAppActiveNotifications" -> throw EngineException(
+                "cancelNotificationWithTag", "cancelAllNotifications" -> {
+                    // Posting is not bridged, so no guest notification exists under the
+                    // host identity. Cancelling nothing is a successful no-op; apps call
+                    // cancel() from Activity callbacks, and throwing here aborts onStart.
+                    return GuestBridgeLog.fallback(
+                        "notification.${method.name}", "guest_notifications_not_posted", null,
+                    )
+                }
+                "enqueueNotificationWithTag", "getAppActiveNotifications" -> throw EngineException(
                     EngineErrorCode.UNSUPPORTED, "客人通知发布、资源和 PendingIntent 桥接尚未实现",
                 )
                 else -> return forward(method, args)

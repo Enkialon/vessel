@@ -12,7 +12,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
 public class FixtureParent extends Activity {
+    static boolean singleTopProbePassed;
     private TextView body;
+    private boolean resultRequested;
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         body = new TextView(this);
@@ -29,8 +31,20 @@ public class FixtureParent extends Activity {
             body.setText("fixture-wrong-process");
             return;
         }
-        new Handler(Looper.getMainLooper()).post(() -> startActivityForResult(
-                new Intent(this, FixtureChild.class).putExtra("payload", "round-trip"), 41));
+        singleTopProbePassed = false;
+        new Handler(Looper.getMainLooper()).post(() -> startActivity(
+                new Intent(this, FixtureChild.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        .putExtra("singleTopProbe", true)));
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (singleTopProbePassed && !resultRequested) {
+            resultRequested = true;
+            new Handler(Looper.getMainLooper()).post(() -> startActivityForResult(
+                    new Intent(this, FixtureChild.class).putExtra("payload", "round-trip"), 41));
+        }
     }
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
