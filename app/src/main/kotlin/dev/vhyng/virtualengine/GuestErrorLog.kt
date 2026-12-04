@@ -3,6 +3,7 @@ package dev.vhyng.virtualengine
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
+import android.os.Process
 import android.util.Log
 import java.io.File
 import java.io.InputStream
@@ -21,7 +22,7 @@ internal object GuestErrorLog {
             val manager = context.getSystemService(ActivityManager::class.java)
             val history = manager.getHistoricalProcessExitReasons(
                 context.packageName,
-                0,
+                Process.myUid(),
                 1000,
             )
             val directory = logDirectory(context)
