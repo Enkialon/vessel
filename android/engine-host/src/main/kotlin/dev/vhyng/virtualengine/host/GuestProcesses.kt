@@ -8,7 +8,7 @@ import android.system.OsConstants
 import java.util.concurrent.ConcurrentHashMap
 
 internal object GuestProcesses {
-    private val guestSuffix = Regex(":guest([0-3])")
+    private val guestSuffix = Regex(":guest(?:Legacy)?([0-3])")
     private data class Identity(val generation: Long, val pid: Int, val startTime: String)
     private val claimed = ConcurrentHashMap<Int, Identity>()
 
@@ -22,7 +22,11 @@ internal object GuestProcesses {
         // identity established by the first one.
         if (existing != Identity(generation, pid, start)) {
             val command = readCommand(File("/proc/$pid/cmdline")) ?: return null
-            if (command != "$packageName:guest$slotId") return null
+            val expectedProcessNames = setOf(
+                "$packageName:guest$slotId",
+                "$packageName:guestLegacy$slotId",
+            )
+            if (command !in expectedProcessNames) return null
         }
         claimed[slotId] = Identity(generation, pid, start)
         return start
