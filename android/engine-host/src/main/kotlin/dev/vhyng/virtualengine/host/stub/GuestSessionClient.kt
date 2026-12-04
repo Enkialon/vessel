@@ -1,5 +1,7 @@
 package dev.vhyng.virtualengine.host.stub
 
+import android.app.Activity
+import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -23,6 +25,8 @@ internal object GuestSessionClient {
     private val main = Handler(Looper.getMainLooper())
     private val bindTimeout = Runnable { terminate("bind", "等待宿主会话连接超时") }
     private val waiting = LinkedHashMap<Int, (String) -> Unit>()
+    private val tasksByInstance = LinkedHashMap<Int, Int>()
+    private var activityManager: ActivityManager? = null
     private var api: IGuestSession? = null
     private var slot = -1
     private var generation = -1L
@@ -64,8 +68,9 @@ internal object GuestSessionClient {
     fun nextInstance(): Int = instances.incrementAndGet()
 
     /** Called on the main thread. Each Activity removes its callback if destroyed while binding. */
-    fun attach(context: Context, slot: Int, generation: Long, instance: Int, onPayload: (String) -> Unit): Boolean {
+    fun attach(context: Activity, slot: Int, generation: Long, instance: Int, onPayload: (String) -> Unit): Boolean {
         if (this.generation >= 0 && (this.slot != slot || this.generation != generation)) return false
+        tasksByInstance[instance] = context.taskId
         waiting[instance] = onPayload
         payload?.let {
             main.post { waiting.remove(instance)?.invoke(it) }
@@ -76,6 +81,7 @@ internal object GuestSessionClient {
         this.slot = slot
         this.generation = generation
         val app = context.applicationContext
+        activityManager = app.getSystemService(ActivityManager::class.java)
         try {
             GuestProcessMarkers.install(app)
             GuestProcessMarkers.beginStartup(slot, generation, Process.myPid())
@@ -102,6 +108,7 @@ internal object GuestSessionClient {
 
     fun detach(instance: Int, finishing: Boolean) {
         waiting.remove(instance)
+        tasksByInstance.remove(instance)
         if (api != null) call("unmount") {
             it.unmount(slot, generation, instance, finishing)
             true
@@ -143,6 +150,15 @@ internal object GuestSessionClient {
             mapOf("stage" to stage, "slot" to slot.toString(), "generation" to generation.toString(),
                 "pid" to Process.myPid().toString(), "reason" to reason),
         )
+        // Leaving a rejected task in Recents lets Android recreate the same
+        // stub with a launch generation that the host can no longer serve.
+        runCatching {
+            activityManager?.appTasks?.forEach { task ->
+                runCatching {
+                    if (task.taskInfo.taskId in tasksByInstance.values) task.finishAndRemoveTask()
+                }.onFailure { android.util.Log.w(EngineLog.TAG, "Failed to remove guest task", it) }
+            }
+        }.onFailure { android.util.Log.w(EngineLog.TAG, "Failed to list guest tasks", it) }
         Process.killProcess(Process.myPid())
     }
 }
