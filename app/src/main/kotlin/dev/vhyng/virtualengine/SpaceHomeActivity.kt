@@ -1,21 +1,28 @@
 package dev.vhyng.virtualengine
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.snackbar.Snackbar
 import dev.vhyng.virtualengine.api.AppHandle
 import dev.vhyng.virtualengine.api.EngineException
 import dev.vhyng.virtualengine.api.InstalledApp
 import dev.vhyng.virtualengine.api.VirtualSpace
 import dev.vhyng.virtualengine.databinding.ActivitySpaceHomeBinding
+import dev.vhyng.virtualengine.databinding.ItemSpaceRowBinding
+import dev.vhyng.virtualengine.databinding.SheetAppActionsBinding
 import dev.vhyng.virtualengine.host.HostOrchestrator
 import dev.vhyng.virtualengine.host.stub.GuestStubActivity
 import dev.vhyng.virtualengine.host.stub.GuestStubActivity0
@@ -28,40 +35,44 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Icon home for one space. The engine console stays on [MainActivity]. */
+/**
+ * User-facing home: the imported apps of one space as an icon grid, with import,
+ * launch and uninstall driven from the grid itself. Engine details stay in the
+ * developer console, which has no entry point here.
+ */
 class SpaceHomeActivity : AppCompatActivity() {
     private lateinit var binding: ActivitySpaceHomeBinding
     private lateinit var engine: HostOrchestrator
-    private lateinit var spaceAdapter: ArrayAdapter<String>
     private var spaces: List<VirtualSpace> = emptyList()
     private var selectedId: Long? = null
-    private var bindingSpinner = false
     private var loadGeneration = 0
     private var launching = false
+    private var installing = false
+
+    private val apkPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) installApk(uri)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivitySpaceHomeBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        binding.root.padForSystemBars()
+        binding.mainContent.padForSystemBars()
+        binding.drawerPanel.padForSystemBars()
         engine = HostOrchestrator(applicationContext)
-        spaceAdapter = ArrayAdapter(this, R.layout.item_space_option, mutableListOf())
-        spaceAdapter.setDropDownViewResource(R.layout.item_space_option)
-        binding.spaceSpinner.adapter = spaceAdapter
-        binding.spaceSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                if (bindingSpinner) return
-                val space = spaces.getOrNull(position) ?: return
-                if (space.id == selectedId) return
-                selectedId = space.id
-                loadApps()
-            }
+        selectedId = savedInstanceState
+            ?.getLong(STATE_SELECTED_SPACE, -1L)
+            ?.takeIf { it >= 0L }
 
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        binding.menuButton.setOnClickListener { toggleDrawer() }
+        binding.createSpaceAction.setOnClickListener { createSpace() }
+        binding.aboutAction.setOnClickListener {
+            closeDrawer()
+            startActivity(Intent(this, AboutActivity::class.java))
         }
-        binding.engineButton.setOnClickListener {
-            startActivity(Intent(this, MainActivity::class.java))
-        }
+        binding.addAppButton.setOnClickListener { pickApk() }
+        binding.emptyActionButton.setOnClickListener { pickApk() }
+
         lifecycleScope.launch {
             withContext(Dispatchers.IO) { engine.prepareInstalledCode() }
         }
@@ -72,75 +83,72 @@ class SpaceHomeActivity : AppCompatActivity() {
         reloadSpaces()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        selectedId?.let { outState.putLong(STATE_SELECTED_SPACE, it) }
+    }
+
     private fun reloadSpaces() {
         val generation = ++loadGeneration
+        showLoading(true)
         lifecycleScope.launch {
             try {
                 val listed = engine.listSpaces()
                 if (generation != loadGeneration) return@launch
-                bindSpaces(listed)
+                spaces = listed
+                val current = selectedId?.takeIf { id -> listed.any { it.id == id } }
+                    ?: listed.maxByOrNull { it.id }?.id
+                selectedId = current
+                renderDrawer()
+                if (current == null) {
+                    showLoading(false)
+                    showEmpty(R.string.space_empty_title, R.string.space_empty_detail)
+                } else {
+                    loadApps(current)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: EngineException) {
                 if (generation != loadGeneration) return@launch
-                showStatus("读取空间失败\n${error.message}")
+                showLoading(false)
+                snack(getString(R.string.spaces_load_failed, reason(error)))
             }
         }
     }
 
-    private fun bindSpaces(listed: List<VirtualSpace>) {
-        spaces = listed
-        if (listed.isEmpty()) {
-            selectedId = null
-            bindingSpinner = true
-            spaceAdapter.clear()
-            bindingSpinner = false
-            binding.appGrid.removeAllViews()
-            showEmpty(getString(R.string.spaces_empty))
-            return
-        }
-        val index = listed.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: listed.lastIndex
-        selectedId = listed[index].id
-        bindingSpinner = true
-        spaceAdapter.clear()
-        spaceAdapter.addAll(listed.map { it.name })
-        binding.spaceSpinner.setSelection(index)
-        bindingSpinner = false
-        loadApps()
-    }
-
-    private fun loadApps() {
-        val spaceId = selectedId ?: return
+    private fun loadApps(spaceId: Long) {
         val generation = ++loadGeneration
         binding.appGrid.removeAllViews()
-        showStatus(getString(R.string.space_apps_pending))
+        hideEmpty()
+        showLoading(true)
         lifecycleScope.launch {
             try {
                 val apps = engine.listInstalled(spaceId)
                 val icons = withContext(Dispatchers.IO) {
-                    apps.map { app -> app.iconPath?.let { path -> decodeIcon(path) } }
+                    apps.map { app -> app.iconPath?.let(::decodeIcon) }
                 }
                 if (generation != loadGeneration || selectedId != spaceId) return@launch
-                bindApps(apps, icons)
+                showLoading(false)
+                if (apps.isEmpty()) {
+                    showEmpty(R.string.apps_empty_title, R.string.apps_empty_detail)
+                } else {
+                    bindApps(apps, icons)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: EngineException) {
                 if (generation != loadGeneration) return@launch
-                showStatus("读取应用失败\n${error.message}")
+                showLoading(false)
+                snack(getString(R.string.apps_load_failed, reason(error)))
             }
         }
     }
 
     private fun bindApps(
         apps: List<InstalledApp>,
-        icons: List<android.graphics.Bitmap?>,
+        icons: List<Bitmap?>,
         laidOut: Boolean = false,
     ) {
-        if (apps.isEmpty()) {
-            binding.appGrid.removeAllViews()
-            showEmpty(getString(R.string.space_apps_empty))
-            return
-        }
         if (binding.appGrid.width == 0 && !laidOut) {
             val generation = loadGeneration
             binding.appGrid.post {
@@ -149,12 +157,15 @@ class SpaceHomeActivity : AppCompatActivity() {
             return
         }
         binding.appGrid.removeAllViews()
-        hideStatus()
         val span = binding.appGrid.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-        val cellWidth = span / binding.appGrid.columnCount
+        val columns = (span / dp(88)).coerceIn(4, 6)
+        binding.appGrid.columnCount = columns
+        val usable = span - binding.appGrid.paddingStart - binding.appGrid.paddingEnd
+        val cellWidth = usable / columns
         apps.forEachIndexed { index, app ->
             val cell = layoutInflater.inflate(R.layout.item_space_app, binding.appGrid, false)
-            cell.findViewById<TextView>(R.id.appLabel).text = app.label ?: app.packageName
+            val label = app.label ?: app.packageName
+            cell.findViewById<TextView>(R.id.appLabel).text = label
             val icon = cell.findViewById<ImageView>(R.id.appIcon)
             val bitmap = icons.getOrNull(index)
             if (bitmap != null) {
@@ -162,13 +173,63 @@ class SpaceHomeActivity : AppCompatActivity() {
             } else {
                 icon.setImageResource(R.drawable.ic_launcher)
             }
-            icon.contentDescription = app.label ?: app.packageName
+            icon.contentDescription = label
             cell.setOnClickListener { launch(app) }
+            cell.setOnLongClickListener {
+                showAppActions(app, bitmap)
+                true
+            }
             binding.appGrid.addView(cell, GridLayout.LayoutParams().apply {
                 width = cellWidth
                 height = GridLayout.LayoutParams.WRAP_CONTENT
             })
         }
+    }
+
+    private fun pickApk() {
+        if (installing) return
+        apkPicker.launch(arrayOf(APK_MIME))
+    }
+
+    private fun installApk(uri: Uri) {
+        if (installing) return
+        installing = true
+        showLoading(true)
+        lifecycleScope.launch {
+            try {
+                val spaceId = ensureSpace()
+                val result = engine.installApks(spaceId, listOf(uri))
+                selectedId = spaceId
+                snack(getString(R.string.import_done, result.packageName))
+                reloadSpaces()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: EngineException) {
+                showLoading(false)
+                snack(getString(R.string.import_failed, reason(error)))
+            } catch (error: Throwable) {
+                showLoading(false)
+                snack(getString(R.string.import_failed, reason(error)))
+            } finally {
+                installing = false
+            }
+        }
+    }
+
+    private suspend fun ensureSpace(): Long {
+        selectedId?.let { id -> if (spaces.any { it.id == id }) return id }
+        val listed = engine.listSpaces()
+        spaces = listed
+        val existing = listed.maxByOrNull { it.id }
+        if (existing != null) {
+            selectedId = existing.id
+            renderDrawer()
+            return existing.id
+        }
+        val name = getString(R.string.space_name_format, listed.size + 1)
+        val id = engine.createSpace(name)
+        selectedId = id
+        return id
     }
 
     private fun launch(app: InstalledApp) {
@@ -186,37 +247,174 @@ class SpaceHomeActivity : AppCompatActivity() {
                             .putExtra(GuestStubActivity.EXTRA_ICON, app.iconPath)
                             .putExtra(GuestStubActivity.EXTRA_LABEL, app.label ?: app.packageName),
                     )
-                    hideStatus()
                 } catch (error: Throwable) {
                     engine.cancelLaunch(descriptor.slotId, descriptor.generation)
-                    showStatus("启动失败，已取消租约\n${error.message}")
+                    snack(getString(R.string.launch_failed, reason(error)))
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: EngineException) {
-                showStatus("启动失败\n${error.message}")
+                snack(getString(R.string.launch_failed, reason(error)))
             } finally {
                 launching = false
             }
         }
     }
 
-    private fun showStatus(text: String) {
-        binding.emptyText.visibility = View.GONE
-        binding.spaceStatus.visibility = View.VISIBLE
-        binding.spaceStatus.text = text
+    private fun showAppActions(app: InstalledApp, icon: Bitmap?) {
+        val dialog = BottomSheetDialog(this)
+        val sheet = SheetAppActionsBinding.inflate(layoutInflater)
+        dialog.setContentView(sheet.root)
+        val label = app.label ?: app.packageName
+        if (icon != null) {
+            sheet.sheetAppIcon.setImageBitmap(icon)
+        } else {
+            sheet.sheetAppIcon.setImageResource(R.drawable.ic_launcher)
+        }
+        sheet.sheetAppIcon.contentDescription = label
+        sheet.sheetAppLabel.text = label
+        sheet.sheetAppPackage.text = app.packageName
+        val version = app.versionName ?: app.versionCode.toString()
+        val spaceName = spaces.firstOrNull { it.id == app.spaceId }?.name
+        sheet.sheetAppMeta.text = if (spaceName != null) {
+            getString(R.string.app_meta, version, spaceName)
+        } else {
+            getString(R.string.app_version, version)
+        }
+        sheet.openAppAction.setOnClickListener {
+            dialog.dismiss()
+            launch(app)
+        }
+        sheet.uninstallAppAction.setOnClickListener {
+            dialog.dismiss()
+            confirmUninstall(app)
+        }
+        dialog.show()
     }
 
-    private fun showEmpty(text: String) {
-        binding.spaceStatus.visibility = View.GONE
-        binding.emptyText.visibility = View.VISIBLE
-        binding.emptyText.text = text
+    private fun confirmUninstall(app: InstalledApp) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.uninstall_title, app.label ?: app.packageName))
+            .setMessage(R.string.uninstall_message)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.uninstall_confirm) { _, _ -> uninstall(app) }
+            .show()
     }
 
-    private fun hideStatus() {
-        binding.spaceStatus.visibility = View.GONE
-        binding.emptyText.visibility = View.GONE
+    private fun uninstall(app: InstalledApp) {
+        val label = app.label ?: app.packageName
+        lifecycleScope.launch {
+            try {
+                engine.uninstall(AppHandle(app.spaceId, app.packageName), false)
+                snack(getString(R.string.uninstall_done, label))
+                reloadSpaces()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: EngineException) {
+                snack(getString(R.string.uninstall_failed, reason(error)))
+            }
+        }
     }
+
+    private fun toggleDrawer() {
+        if (binding.drawerLayout.isDrawerOpen(binding.drawerPanel)) {
+            binding.drawerLayout.closeDrawer(binding.drawerPanel)
+        } else {
+            binding.drawerLayout.openDrawer(binding.drawerPanel)
+        }
+    }
+
+    private fun closeDrawer() {
+        if (binding.drawerLayout.isDrawerOpen(binding.drawerPanel)) {
+            binding.drawerLayout.closeDrawer(binding.drawerPanel)
+        }
+    }
+
+    private fun renderDrawer() {
+        binding.spaceList.removeAllViews()
+        binding.spaceListEmpty.visibility = if (spaces.isEmpty()) View.VISIBLE else View.GONE
+        spaces.forEach { space ->
+            val row = ItemSpaceRowBinding.inflate(layoutInflater, binding.spaceList, false)
+            row.spaceName.text = space.name
+            row.spaceSelected.visibility = if (space.id == selectedId) View.VISIBLE else View.INVISIBLE
+            row.root.setOnClickListener { selectSpace(space) }
+            row.deleteSpaceButton.setOnClickListener { confirmDeleteSpace(space) }
+            binding.spaceList.addView(row.root)
+        }
+    }
+
+    private fun selectSpace(space: VirtualSpace) {
+        closeDrawer()
+        if (selectedId == space.id) return
+        selectedId = space.id
+        renderDrawer()
+        loadApps(space.id)
+    }
+
+    private fun createSpace() {
+        lifecycleScope.launch {
+            try {
+                val listed = engine.listSpaces()
+                val name = getString(R.string.space_name_format, listed.size + 1)
+                val id = engine.createSpace(name)
+                selectedId = id
+                snack(getString(R.string.space_created, name))
+                reloadSpaces()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: EngineException) {
+                snack(getString(R.string.space_create_failed, reason(error)))
+            }
+        }
+    }
+
+    private fun confirmDeleteSpace(space: VirtualSpace) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.space_delete_title, space.name))
+            .setMessage(R.string.space_delete_message)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.delete) { _, _ -> deleteSpace(space) }
+            .show()
+    }
+
+    private fun deleteSpace(space: VirtualSpace) {
+        lifecycleScope.launch {
+            try {
+                engine.deleteSpace(space.id)
+                if (selectedId == space.id) selectedId = null
+                snack(getString(R.string.space_deleted, space.name))
+                reloadSpaces()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: EngineException) {
+                snack(getString(R.string.space_delete_failed, reason(error)))
+            }
+        }
+    }
+
+    private fun showLoading(loading: Boolean) {
+        binding.loadProgress.visibility = if (loading) View.VISIBLE else View.GONE
+    }
+
+    private fun showEmpty(@StringRes title: Int, @StringRes detail: Int) {
+        binding.emptyState.visibility = View.VISIBLE
+        binding.emptyTitle.setText(title)
+        binding.emptyDetail.setText(detail)
+        binding.emptyActionButton.visibility = View.VISIBLE
+    }
+
+    private fun hideEmpty() {
+        binding.emptyState.visibility = View.GONE
+    }
+
+    private fun snack(message: String) {
+        Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG)
+            .setAnchorView(binding.addAppButton)
+            .show()
+    }
+
+    private fun reason(error: Throwable): String =
+        error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
 
     private fun stubClass(slotId: Int): Class<out GuestStubActivity> = when (slotId) {
         0 -> GuestStubActivity0::class.java
@@ -226,5 +424,16 @@ class SpaceHomeActivity : AppCompatActivity() {
         else -> throw IllegalArgumentException("slot $slotId")
     }
 
-    private fun decodeIcon(path: String) = if (File(path).isFile) BitmapFactory.decodeFile(path) else null
+    private fun decodeIcon(path: String): Bitmap? {
+        val file = File(path)
+        if (!file.isFile) return null
+        return BitmapFactory.decodeFile(file.absolutePath)
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private companion object {
+        const val APK_MIME = "application/vnd.android.package-archive"
+        const val STATE_SELECTED_SPACE = "selected_space"
+    }
 }

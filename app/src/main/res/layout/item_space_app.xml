@@ -2,17 +2,27 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:background="?attr/selectableItemBackgroundBorderless"
+    android:clickable="true"
+    android:focusable="true"
     android:gravity="center_horizontal"
     android:orientation="vertical"
-    android:paddingTop="12dp"
-    android:paddingBottom="8dp">
+    android:paddingTop="10dp"
+    android:paddingBottom="14dp">
 
-    <ImageView
-        android:id="@+id/appIcon"
-        android:layout_width="56dp"
-        android:layout_height="56dp"
-        android:contentDescription="@string/space_app_icon"
-        android:scaleType="fitCenter" />
+    <FrameLayout
+        android:layout_width="60dp"
+        android:layout_height="60dp"
+        android:background="@drawable/bg_app_icon">
+
+        <ImageView
+            android:id="@+id/appIcon"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:layout_gravity="center"
+            android:contentDescription="@string/space_app_icon"
+            android:scaleType="fitCenter" />
+    </FrameLayout>
 
     <TextView
         android:id="@+id/appLabel"
@@ -20,7 +30,11 @@
         android:layout_height="wrap_content"
         android:ellipsize="end"
         android:gravity="center"
+        android:lineSpacingExtra="1dp"
         android:maxLines="2"
-        android:paddingTop="6dp"
+        android:paddingStart="2dp"
+        android:paddingTop="7dp"
+        android:paddingEnd="2dp"
+        android:textColor="?attr/colorOnSurface"
         android:textSize="12sp" />
 </LinearLayout>

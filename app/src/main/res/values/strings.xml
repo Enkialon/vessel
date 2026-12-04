@@ -1,35 +1,92 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">虚拟运行引擎</string>
-    <string name="screen_subtitle">创建空间后，从文件安装普通应用，再启动最后一次安装。</string>
-    <string name="section_spaces">空间</string>
-    <string name="action_create_space">创建空间</string>
-    <string name="action_delete_space">删除最后创建的空间</string>
+
+    <!-- Home -->
+    <string name="action_open_spaces">切换空间</string>
+    <string name="space_name_format">空间 %1$d</string>
+    <string name="space_empty_title">还没有空间</string>
+    <string name="space_empty_detail">导入 APK 时会自动建立一个独立空间，应用之间互不影响。</string>
+    <string name="apps_empty_title">空间里还没有应用</string>
+    <string name="apps_empty_detail">选择 APK 文件导入，它会出现在这里。</string>
+    <string name="action_import_apk">导入 APK</string>
+    <string name="action_create_space">新建空间</string>
+    <string name="action_delete_space">删除空间</string>
+    <string name="action_open_app">打开应用</string>
+    <string name="action_uninstall_app">卸载应用</string>
+    <string name="menu_about">关于</string>
+
+    <string name="import_pending">正在导入…</string>
+    <string name="import_done">已导入 %1$s</string>
+    <string name="import_failed">导入失败：%1$s</string>
+    <string name="launch_failed">启动失败：%1$s</string>
+    <string name="uninstall_title">卸载「%1$s」？</string>
+    <string name="uninstall_message">应用会从当前空间移除，空间里的其他应用不受影响。</string>
+    <string name="uninstall_done">已卸载 %1$s</string>
+    <string name="uninstall_failed">卸载失败：%1$s</string>
+    <string name="uninstall_confirm">卸载</string>
+    <string name="cancel">取消</string>
+    <string name="delete">删除</string>
+
+    <string name="spaces_load_failed">读取空间失败：%1$s</string>
+    <string name="apps_load_failed">读取应用失败：%1$s</string>
     <string name="spaces_pending">正在读取空间…</string>
     <string name="spaces_empty">还没有空间。</string>
-    <string name="section_apps">虚拟安装</string>
-    <string name="apps_pending">尚未读取安装记录。</string>
-    <string name="action_install_file">从文件安装</string>
-    <string name="action_launch_app">启动最后安装的应用</string>
-    <string name="action_uninstall_app">卸载</string>
-    <string name="section_platform">平台</string>
-    <string name="section_handshake">Native handshake</string>
-    <string name="section_probe">错误边界</string>
-    <string name="section_runtime">代码加载</string>
-    <string name="section_stubs">预声明进程池</string>
+    <string name="space_delete_title">删除「%1$s」？</string>
+    <string name="space_delete_message">这个空间里的应用将不再显示，操作不可撤销。</string>
+    <string name="space_created">已创建 %1$s</string>
+    <string name="space_deleted">已删除 %1$s</string>
+    <string name="space_create_failed">创建空间失败：%1$s</string>
+    <string name="space_delete_failed">删除空间失败：%1$s</string>
+
+    <!-- Space drawer -->
+    <string name="drawer_spaces_title">空间</string>
+    <string name="drawer_spaces_detail">每个空间独立运行，互不影响</string>
+    <string name="drawer_spaces_empty">还没有空间，先新建一个。</string>
+    <string name="app_version">版本 %1$s</string>
+    <string name="app_meta">版本 %1$s · %2$s</string>
+    <string name="space_app_icon">应用图标</string>
+
+    <!-- About -->
+    <string name="about_title">关于</string>
+    <string name="about_version">版本 %1$s</string>
+    <string name="about_engine_section">引擎</string>
+    <string name="about_core">核心版本</string>
+    <string name="about_abi">架构</string>
+    <string name="about_backend">运行方式</string>
+    <string name="about_capabilities">能力</string>
+    <string name="about_pending">读取中…</string>
+    <string name="about_unavailable">不可用</string>
+    <string name="about_engine_failed">无法读取引擎状态：%1$s</string>
+    <string name="about_backend_userland">用户态虚拟</string>
+    <string name="about_backend_system">系统配置</string>
+    <string name="about_description_title">说明</string>
+    <string name="about_description">导入的应用运行在独立虚拟空间中，不会安装到系统应用列表，也不会获得系统签名或真实安装身份。服务、Provider 和广播等公开 SDK 无法承载的能力保持不支持。</string>
+    <string name="about_footer">用户态虚拟运行</string>
+
+    <!-- Developer console -->
+    <string name="debug_title">开发者控制台</string>
+    <string name="debug_subtitle">调试页面，不出现在用户界面。只能通过 adb 启动。</string>
+    <string name="debug_version">应用版本 %1$s</string>
+    <string name="debug_handshake_title">引擎握手</string>
+    <string name="debug_platform_title">平台</string>
+    <string name="debug_spaces_title">空间</string>
+    <string name="debug_apps_title">安装记录</string>
+    <string name="debug_probe_title">Native 探针</string>
+    <string name="debug_runtime_title">代码加载</string>
+    <string name="debug_stub_title">Stub 进程池</string>
+    <string name="handshake_pending">正在握手…</string>
+    <string name="probe_pending">尚未执行探针。</string>
+    <string name="stub_pending">尚未启动 stub 进程。</string>
     <string name="action_refresh">重新握手</string>
-    <string name="action_probe_error">探针：native 错误</string>
-    <string name="action_probe_panic">探针：native panic</string>
+    <string name="action_probe_error">错误探针</string>
+    <string name="action_probe_panic">panic 探针</string>
     <string name="action_guest_0">启动 :guest0</string>
     <string name="action_guest_1">启动 :guest1</string>
     <string name="action_guest_2">启动 :guest2</string>
     <string name="action_guest_3">启动 :guest3</string>
-    <string name="handshake_pending">正在握手…</string>
-    <string name="stub_pending">尚未启动 stub 进程。</string>
-    <string name="probe_pending">尚未执行探针。</string>
-    <string name="space_home_title">应用</string>
-    <string name="space_apps_empty">这个空间还没有应用。</string>
-    <string name="space_apps_pending">正在读取应用…</string>
-    <string name="space_app_icon">应用图标</string>
-    <string name="action_open_engine">引擎页面</string>
+    <string name="action_install_file">从文件安装</string>
+    <string name="action_launch_app">启动最后安装的应用</string>
+    <string name="action_uninstall_app_debug">卸载最后安装的应用</string>
+    <string name="apps_pending">尚未读取安装记录。</string>
 </resources>

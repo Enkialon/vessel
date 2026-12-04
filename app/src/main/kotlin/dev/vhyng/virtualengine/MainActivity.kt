@@ -29,6 +29,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * Developer console. It deliberately has no launcher entry and no link from the
+ * user-facing UI; start it explicitly with adb when debugging the engine.
+ */
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var engine: HostOrchestrator
@@ -60,7 +64,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
         binding.root.padForSystemBars()
         engine = HostOrchestrator(applicationContext)
-        binding.versionText.text = "应用版本 ${BuildConfig.VERSION_NAME}"
+        binding.versionText.text = getString(R.string.debug_version, BuildConfig.VERSION_NAME)
         binding.platformText.text = platformSummary()
         binding.runtimeText.text = GuestLoadGate.status()
         binding.refreshButton.setOnClickListener { refreshHandshake() }
@@ -87,9 +91,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun createSpace() {
         lifecycleScope.launch {
-            binding.spaceText.text = getString(R.string.spaces_pending)
+            binding.spaceText.setText(R.string.spaces_pending)
             binding.spaceText.text = try {
-                val name = "空间 ${engine.listSpaces().size + 1}"
+                val name = getString(R.string.space_name_format, engine.listSpaces().size + 1)
                 val id = engine.createSpace(name)
                 "已创建 id=$id\n${renderSpaces(engine.listSpaces())}"
             } catch (error: CancellationException) {
@@ -120,7 +124,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun installIntoLatest(install: suspend (Long) -> InstallResult) {
         lifecycleScope.launch {
-            binding.appText.text = getString(R.string.apps_pending)
+            binding.appText.setText(R.string.apps_pending)
             binding.appText.text = try {
                 val space = engine.listSpaces().maxByOrNull { it.id }
                 if (space == null) {
@@ -268,7 +272,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshHandshake() {
-        binding.handshakeText.text = getString(R.string.handshake_pending)
+        binding.handshakeText.setText(R.string.handshake_pending)
         lifecycleScope.launch {
             binding.handshakeText.text = try {
                 renderIdentity(engine.handshake())

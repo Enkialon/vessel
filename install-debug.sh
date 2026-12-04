@@ -7,7 +7,7 @@ cd "$root"
 serial="${1:-9d535117}"
 adb="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}/platform-tools/adb"
 pkg=dev.vhyng.virtualengine
-component="${pkg}/${pkg}.MainActivity"
+component="${pkg}/${pkg}.SpaceHomeActivity"
 
 if [[ ! -x "$adb" ]]; then
   echo "找不到 adb: $adb" >&2

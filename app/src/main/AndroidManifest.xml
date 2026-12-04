@@ -21,6 +21,7 @@
         android:largeHeap="true"
         android:supportsRtl="true"
         android:theme="@style/Theme.VirtualEngine">
+
         <activity
             android:name=".SpaceHomeActivity"
             android:exported="true">
@@ -29,8 +30,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".AboutActivity"
+            android:exported="false"
+            android:label="@string/about_title" />
+
+        <!-- Developer console: no launcher filter and no in-app entry. Launch it with
+             `adb shell am start -n dev.vhyng.virtualengine/.MainActivity` when needed. -->
         <activity
             android:name=".MainActivity"
-            android:exported="true" />
+            android:exported="true"
+            android:label="@string/debug_title" />
     </application>
 </manifest>
