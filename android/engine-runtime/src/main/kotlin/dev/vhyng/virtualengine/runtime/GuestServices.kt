@@ -67,7 +67,16 @@ object GuestServices {
         val name = resolveStart(intent)
         // Platform startService returns before onCreate/onStartCommand run. Keeping the
         // same order also prevents a Service callback from re-entering the registry.
-        main.post { startOnMain(context, name, intent) }
+        main.post {
+            try {
+                startOnMain(context, name, intent)
+            } catch (error: SecurityException) {
+                // The start request has already returned. Keep a platform denial local
+                // to the failed Service instead of letting it escape the main looper.
+                logError("start_denied", name, error)
+                stopOnMain(name)
+            }
+        }
         ComponentName(context.packageName, name)
     }
 
