@@ -22,7 +22,7 @@ internal object GuestErrorLog {
             val history = manager.getHistoricalProcessExitReasons(
                 context.packageName,
                 0,
-                100,
+                1000,
             )
             val directory = logDirectory(context)
             val known = knownIds(directory)
