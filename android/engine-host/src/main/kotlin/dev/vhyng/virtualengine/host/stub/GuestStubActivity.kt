@@ -120,7 +120,6 @@ open class GuestStubActivity : Activity() {
                 hosted = GuestActivityBridge.start(this, payload, null)
                 guestStarted = true
                 guestResumed = true
-                hosted?.onWindowFocusChanged(hasWindowFocus())
             } else {
                 val guestView = GuestRuntime.load(this, payload)
                 setContentView(ScrollView(this).apply { addView(guestView) })
@@ -187,7 +186,6 @@ open class GuestStubActivity : Activity() {
         if (hasFocus && pendingPayload != null) {
             window.decorView.post(startPayload)
         }
-        hosted?.onWindowFocusChanged(hasFocus)
     }
 
     override fun onNewIntent(intent: Intent) {

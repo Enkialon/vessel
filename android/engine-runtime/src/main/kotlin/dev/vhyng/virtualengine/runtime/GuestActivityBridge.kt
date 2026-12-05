@@ -364,6 +364,7 @@ object GuestActivityBridge {
             // so inset only the content bottom by the live navigationBars height (not a constant)
             // and paint that strip with the guest's navigation bar color — same as a normal install.
             startupStage("navigation_bar") { fitNavigationBar(host, guest, decor) }
+            GuestWindowFocus.install(guest.window, decor)
         } catch (error: Throwable) {
             // The instance never became a live mount. Destroy what was attached so the
             // environment stays usable for the next Activity.
