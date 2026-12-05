@@ -12,7 +12,7 @@ object GuestBridgeLog {
     private const val TAG = "VirtualEngine"
     private const val MAX_SIGNATURES = 128
 
-    private class Session(val slot: Int, val generation: Long, val pid: Int) {
+    private class Session(val slot: Int, val generation: Long, val pid: Int, val debuggable: Boolean) {
         val signatures = LinkedHashSet<String>()
     }
 
@@ -20,13 +20,13 @@ object GuestBridgeLog {
     private var session: Session? = null
 
     fun configure(slot: Int, generation: Long, debuggable: Boolean) {
-        if (!debuggable || slot < 0 || generation < 0) {
+        if (slot < 0 || generation < 0) {
             session = null
             return
         }
         val current = session
         if (current?.slot == slot && current.generation == generation) return
-        session = Session(slot, generation, Process.myPid())
+        session = Session(slot, generation, Process.myPid(), debuggable)
     }
 
     internal inline fun <T> observe(operation: String, action: () -> T): T {
@@ -62,6 +62,7 @@ object GuestBridgeLog {
                     ),
                     cause,
                 )
+                if (!active.debuggable) return@runCatching
                 Log.w(
                     TAG,
                     header(active, operation, result) +
@@ -73,7 +74,7 @@ object GuestBridgeLog {
     }
 
     internal fun <T> fallback(operation: String, reason: String, value: T): T {
-        val active = session ?: return value
+        val active = session?.takeIf { it.debuggable } ?: return value
         runCatching {
             if (record(active, "$operation/fallback/$reason")) {
                 Log.w(TAG, header(active, operation, "fallback") + " reason=$reason")

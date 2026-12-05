@@ -58,22 +58,24 @@ internal object GuestSessionCoordinator {
     fun <T> withSessionLock(action: () -> T): T = synchronized(lock, action)
 
     fun reopen(handle: AppHandle): LaunchDescriptor? = synchronized(lock) {
-        launches.values.firstOrNull { launch ->
+        launches.values.firstNotNullOfOrNull { launch ->
             if (launch.spaceId != handle.spaceId || launch.packageName != handle.packageName) {
-                return@firstOrNull false
+                return@firstNotNullOfOrNull null
             }
-            val session = registry.sessionForSlot(launch.slotId) ?: return@firstOrNull false
+            val session = registry.sessionForSlot(launch.slotId) ?: return@firstNotNullOfOrNull null
             if (session.generation != launch.generation || !session.ready || session.stopping ||
                 GuestProcesses.startTimeOf(session.pid) != session.startTime
             ) {
-                return@firstOrNull false
+                return@firstNotNullOfOrNull null
             }
+            val legacyNative = GuestProcesses.legacyNative(launch.slotId, launch.generation, session.pid)
+                ?: return@firstNotNullOfOrNull null
             if (!session.isMounted) {
                 registry.reserveReopen(session)
                 armSweep()
             }
             log("session_reopen", session.slotId, session.generation, session.pid)
-            true
+            launch.copy(legacyNative = legacyNative)
         }
     }
 

@@ -76,6 +76,7 @@ class SpaceHomeActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        lifecycleScope.launch { GuestExitHistory.collect(applicationContext) }
         reloadSpaces()
     }
 
@@ -248,11 +249,6 @@ class SpaceHomeActivity : AppCompatActivity() {
                         descriptor,
                         app.iconPath,
                         app.label ?: app.packageName,
-                        GuestRuntimeOptions.isLegacyNativeEnabled(
-                            applicationContext,
-                            app.spaceId,
-                            app.packageName,
-                        ),
                     )
                 } catch (error: Throwable) {
                     engine.cancelLaunch(descriptor.slotId, descriptor.generation)

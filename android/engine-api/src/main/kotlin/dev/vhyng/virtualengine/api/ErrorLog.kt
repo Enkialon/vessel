@@ -3,7 +3,10 @@ package dev.vhyng.virtualengine.api
 import android.app.Application
 import android.content.Context
 import android.os.Process
+import android.util.AtomicFile
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.RandomAccessFile
 import java.time.Instant
 
 /** One plain-text error log shared by the host and guest processes. */
@@ -26,11 +29,13 @@ object ErrorLog {
         name: String,
         fields: Map<String, String> = emptyMap(),
         error: Throwable? = null,
-    ) {
-        if (!isError(name, fields)) return
-        val target = file ?: return
-        runCatching {
+        exitId: String? = null,
+    ): Boolean {
+        if (!isError(name, fields)) return false
+        val target = file ?: return false
+        return runCatching {
             val line = buildString {
+                if (exitId != null) append("exit_id=").append(exitId).append(' ')
                 append(Instant.now())
                 append(" pid=").append(Process.myPid())
                 append(" process=").append(Application.getProcessName())
@@ -45,11 +50,37 @@ object ErrorLog {
                 append('\n')
             }
             synchronized(lock) {
-                target.parentFile?.mkdirs()
-                target.appendText(line)
-                trim(target)
+                val directory = checkNotNull(target.parentFile)
+                directory.mkdirs()
+                RandomAccessFile(File(directory, "$FILE_NAME.lock"), "rw").use { lockFile ->
+                    lockFile.channel.lock().use {
+                        val atomic = AtomicFile(target)
+                        val lines = try {
+                            atomic.openRead().bufferedReader().use { it.readLines() }
+                        } catch (error: FileNotFoundException) {
+                            if (target.exists()) throw error
+                            emptyList()
+                        }
+                        if (exitId == null || lines.none { it.startsWith("exit_id=$exitId ") }) {
+                            val output = atomic.startWrite()
+                            try {
+                                val writer = output.bufferedWriter()
+                                for (previous in lines.takeLast(MAX_LINES - 1)) {
+                                    writer.write(previous)
+                                    writer.newLine()
+                                }
+                                writer.write(line)
+                                writer.flush()
+                                atomic.finishWrite(output)
+                            } catch (error: Throwable) {
+                                atomic.failWrite(output)
+                                throw error
+                            }
+                        }
+                    }
+                }
             }
-        }
+        }.isSuccess
     }
 
     private fun isError(name: String, fields: Map<String, String>): Boolean =
@@ -58,11 +89,4 @@ object ErrorLog {
             name.endsWith("failure") ||
             name.endsWith("denied") ||
             (name == "session_death" && fields["source"] == "binder")
-
-    private fun trim(target: File) {
-        if (!target.isFile) return
-        val lines = target.readLines()
-        if (lines.size <= MAX_LINES) return
-        target.writeText(lines.takeLast(MAX_LINES).joinToString(separator = "\n", postfix = "\n"))
-    }
 }

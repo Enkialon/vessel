@@ -51,6 +51,7 @@ data class LaunchDescriptor(
     val generation: Long,
     val entryClass: String? = null,
     val activityClass: String? = null,
+    val legacyNative: Boolean? = null,
 )
 
 @Serializable

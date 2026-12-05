@@ -9,7 +9,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 internal object GuestProcesses {
     private val guestSuffix = Regex(":guest(?:Legacy)?([0-3])")
-    private data class Identity(val generation: Long, val pid: Int, val startTime: String)
+    private data class Identity(val generation: Long, val pid: Int, val startTime: String, val legacyNative: Boolean)
     private val claimed = ConcurrentHashMap<Int, Identity>()
 
     fun track(slotId: Int, generation: Long, pid: Int, packageName: String): String? {
@@ -20,17 +20,20 @@ internal object GuestProcesses {
         // Before the guest renames its argv[0], the kernel name proves which declared
         // slot this process belongs to. A repeated claim after the rename keeps the
         // identity established by the first one.
-        if (existing != Identity(generation, pid, start)) {
+        if (existing?.generation != generation || existing.pid != pid || existing.startTime != start) {
             val command = readCommand(File("/proc/$pid/cmdline")) ?: return null
-            val expectedProcessNames = setOf(
-                "$packageName:guest$slotId",
-                "$packageName:guestLegacy$slotId",
-            )
-            if (command !in expectedProcessNames) return null
+            val legacyNative = when (command) {
+                "$packageName:guest$slotId" -> false
+                "$packageName:guestLegacy$slotId" -> true
+                else -> return null
+            }
+            claimed[slotId] = Identity(generation, pid, start, legacyNative)
         }
-        claimed[slotId] = Identity(generation, pid, start)
         return start
     }
+
+    fun legacyNative(slotId: Int, generation: Long, pid: Int): Boolean? =
+        claimed[slotId]?.takeIf { it.generation == generation && it.pid == pid }?.legacyNative
 
     fun forget(slotId: Int, generation: Long, pid: Int) {
         claimed.computeIfPresent(slotId) { _, value ->

@@ -23,7 +23,6 @@ internal object GuestTasks {
         launch: LaunchDescriptor,
         icon: String?,
         label: String,
-        legacyNative: Boolean = false,
     ) {
         val tasks = slotTasks(host, launch.slotId)
         val current = tasks.firstOrNull { (task, base) ->
@@ -34,6 +33,8 @@ internal object GuestTasks {
             return
         }
         tasks.forEach { (task, _) -> task.finishAndRemoveTask() }
+        val legacyNative = launch.legacyNative
+            ?: GuestRuntimeOptions.isLegacyNativeEnabled(host, launch.spaceId, launch.packageName)
         host.startActivity(
             Intent(host, stub(launch.slotId, legacyNative))
                 .setAction(ACTION)
